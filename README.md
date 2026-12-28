@@ -15,8 +15,8 @@ Hosted at `tip.memewar.zone` (coming). MIT licensed; run your own copy if you li
 |---|---|---|
 | 1 | Repo, spec | done |
 | 2 | `packages/core` + jar page, plain tips on all six testnets | done |
-| 3 | Create and change a jar on the site, one signature per wallet, API + Postgres | **this version** |
-| 4 | Tips checked on chain and listed on the jar, totals, README badge, website button | |
+| 3 | Create and change a jar on the site, one signature per wallet, API + Postgres | done |
+| 4 | Tips checked on chain and listed on the jar, totals, README badge, website button | **this version** |
 | 5 | "Verified" badge via a file on the project's domain or GitHub repo | |
 | 5b | Buy & burn: a tip buys the project's token and burns it | |
 | 6 | Mainnet | |
@@ -25,8 +25,9 @@ Hosted at `tip.memewar.zone` (coming). MIT licensed; run your own copy if you li
 
 ```
 packages/core   chains, token allowlist, dollar math, Chainlink prices, transfer builders,
-                jar format, wallet proof messages
-apps/api        Hono + Postgres: jars, wallet ownership proofs
+                tip checks (read a tip back from chain), jar format, wallet proof messages
+packages/embed  the website button: one script tag
+apps/api        Hono + Postgres: jars, wallet ownership proofs, tips, badge
 apps/web        Vite + React: jar page, create and change a jar
 ```
 
@@ -48,6 +49,55 @@ really belong to whoever set them.
   page shows a warning for 7 days.
 
 Not supported yet: a Solana multisig vault as a receiving wallet (it cannot sign a message).
+
+## How tips are recorded
+
+There is no indexer. Right after the wallet returns the transaction id, the jar page posts it to
+the API. The API stores the claim and reads the transaction from chain. It counts the tip only if:
+
+- the transaction succeeded and has enough confirmations (3 blocks on Ethereum and BNB Chain, 1
+  on the rollups, `confirmed` on Solana);
+- it paid the jar wallet: on EVM a top-level native transfer, or `Transfer` events of an
+  allowlisted token into the jar wallet (so smart wallets and routers work too); on Solana a
+  top-level `transfer` / `transferChecked` into the jar wallet or its token account;
+- the money stayed: anything that left the jar wallet again in the same transaction is
+  subtracted, and a Solana transaction the jar wallet signed does not count, so totals cannot be
+  pumped with a flash loan;
+- it is worth $1 to $10,000 (native coins are priced when checked with Chainlink, 5% slack for
+  the price moving since sending) and is at most 24 hours old;
+- no jar has recorded that transaction before.
+
+A claim whose tab was closed is checked again in the background, less often as time goes on. It
+is given up only when the chain has not shown the transaction for an hour (a new claim reopens
+it); our own RPC or price trouble never rejects a tip.
+
+The tipper can add a name (32 characters) and a message (140). Links (also disguised ones) and
+invisible characters are refused. Anyone can post any transaction id, so text is kept only from
+a claim that arrived before the transaction was mined or within two minutes after, and if a second
+claim brings different text in that time, both are dropped. Someone copying ids off the chain can
+at worst blank a message, never put words on someone else's tip.
+
+The project, with one signature from a wallet on the jar, can hide a message (the tip still
+counts) or remove a tip from the list and the total (for a transfer that was not a tip), and put
+either back.
+
+Tips sent straight to the address, not through the page, are not listed. Native coins sent from a
+smart wallet (an internal transfer) are not recognised yet.
+
+## Badge and website button
+
+```markdown
+[![Tip](https://tip.memewar.zone/badge/my-project.svg)](https://tip.memewar.zone/my-project)
+```
+
+```html
+<script src="https://tip.memewar.zone/embed.js" data-jar="my-project" async></script>
+```
+
+The button is a link drawn in a closed shadow root (the site's CSS cannot touch it). A click opens
+the jar in a small window where the tipper connects a wallet; no wallet code runs on the host
+page. Options: `data-label="Support us"`, `data-theme="light"`. The jar page and the editor show
+both snippets ready to copy.
 
 ## What a tip transaction looks like
 
@@ -92,8 +142,10 @@ npm run verify:assets  # reads every allowlisted token and Chainlink feed from t
 both on spare ports with a throwaway ledger and covers: SOL to a new wallet, the SOL rent
 minimum, SPL token to a wallet without a token account (rent paid by the tipper), a second tip
 (no extra rent), Token-2022, a multisig vault (off-curve) recipient, recipient checks, native
-ETH, a standard ERC-20, and a USDT-style token whose `transfer` returns nothing. The API's local
-test deploys an ERC-1271 wallet on one chain and an attacker's wallet at the same address on a
+ETH, a standard ERC-20, and a USDT-style token whose `transfer` returns nothing. The same tests
+read each tip back with the tip checks (and refuse tips to another wallet, unlisted tokens,
+reverted transfers and two coins in one transaction). The API's local tests record a tip end to
+end on an anvil chain running as Base Sepolia, and deploy an ERC-1271 wallet on one chain and an attacker's wallet at the same address on a
 second chain, and checks that a jar listing both chains is refused.
 
 ## License

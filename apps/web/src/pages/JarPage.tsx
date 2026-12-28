@@ -1,5 +1,6 @@
 import { explorerAddressUrl, jarChains, type Jar } from "@tipjar/core";
 import { NETWORK } from "../config";
+import { TipFeed } from "../components/TipFeed";
 import { TipForm } from "../components/TipForm";
 
 const initials = (name: string) =>
@@ -41,6 +42,7 @@ export function JarPage({ jar, walletsChangedAt }: { jar: Jar; walletsChangedAt?
         </div>
       )}
       <TipForm jar={jar} chains={chains} />
+      {jar.slug !== "preview" && <TipFeed slug={jar.slug} />}
       <div className="card small muted">
         <div>Wallets of this jar:</div>
         {jar.wallets.solana && (

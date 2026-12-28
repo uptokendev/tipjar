@@ -2,13 +2,14 @@ import { PGlite } from "@electric-sql/pglite";
 import { pgliteDb } from "../src/pglite.js";
 import { ed25519 } from "@noble/curves/ed25519";
 import { Keypair } from "@solana/web3.js";
-import type { EvmChainKey } from "@tipjar/core";
+import type { ChainKey, EvmChainKey, TipCheck, UsdPrice } from "@tipjar/core";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { createApp } from "../src/app.js";
 import type { Config } from "../src/config.js";
 import { migrate, pgDb, type Db } from "../src/db.js";
 import type { EvmVerifier } from "../src/proofs.js";
 import { RateLimiter } from "../src/ratelimit.js";
+import { createTipService, type TipChecker } from "../src/tips.js";
 
 export const ORIGIN = "http://localhost:5173";
 
@@ -30,7 +31,7 @@ export function solanaSigner(): Signer {
   };
 }
 
-export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config> } = {}) {
+export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date } = {}) {
   // TEST_DATABASE_URL runs the same tests on a real Postgres with the production driver.
   // The schema is wiped first, so point it only at a throwaway database.
   let db: Db;
@@ -42,11 +43,36 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
     db = pgliteDb(new PGlite());
   }
   await migrate(db);
-  let t = new Date("2026-12-28T12:00:00.000Z");
+  let t = opts.start ?? new Date("2026-12-28T12:00:00.000Z");
   const clock = { now: () => t, advance: (ms: number) => (t = new Date(t.getTime() + ms)) };
   const onChainCalls: EvmChainKey[] = [];
-  const config: Config = { network: "testnet", webOrigins: [ORIGIN], port: 0, trustProxy: false, rpcOverrides: {}, ...opts.config };
+  const config: Config = { network: "testnet", webOrigins: [ORIGIN], port: 0, trustProxy: false, rpcOverrides: {}, priceRpc: "", ...opts.config };
+  // Fake chain: tests put what the chain "says" about a transaction here.
+  const chainTx = new Map<string, TipCheck | (() => TipCheck)>();
+  const checks: string[] = [];
+  const price = { ETH: 300_000_000_000n, BNB: 60_000_000_000n, SOL: 15_000_000_000n } as Record<string, bigint | null>; // $3000, $600, $150
+  const tips = createTipService({
+    db,
+    network: "testnet",
+    now: clock.now,
+    checker: opts.checker ?? {
+      async check(chain: ChainKey, hash: string, recipient: string) {
+        checks.push(`${chain}:${hash}:${recipient}`);
+        const v = chainTx.get(`${chain}:${hash}`);
+        if (!v) return { status: "pending", reason: "Not on chain yet" };
+        return typeof v === "function" ? v() : v;
+      },
+    },
+    prices: {
+      async price(symbol): Promise<UsdPrice> {
+        const p = price[symbol];
+        if (!p) throw new Error("no price");
+        return { price: p, expo: -8, publishTime: 0 };
+      },
+    },
+  });
   const app = createApp({
+    tips,
     db,
     config,
     now: clock.now,
@@ -70,13 +96,13 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
   }
 
   /** Gets a challenge for the signer, naming the jar's intended wallets, and signs it. */
-  async function prove(signer: Signer, action: "create" | "edit", jar: { slug: string; wallets: unknown; [k: string]: unknown }) {
-    const ch = await call("POST", "/api/challenges", { kind: signer.kind, address: signer.address, action, slug: jar.slug, wallets: jar.wallets });
+  async function prove(signer: Signer, action: "create" | "edit" | "hide" | "show" | "remove", jar: { slug: string; wallets?: unknown; tipId?: string; [k: string]: unknown }) {
+    const ch = await call("POST", "/api/challenges", { kind: signer.kind, address: signer.address, action, slug: jar.slug, wallets: jar.wallets, tipId: jar.tipId });
     if (ch.status !== 200) throw new Error(`challenge failed: ${ch.status} ${JSON.stringify(ch.body)}`);
     return { nonce: ch.body.nonce as string, signature: await signer.sign(ch.body.message), message: ch.body.message as string };
   }
 
-  return { db, app, call, prove, clock, onChainCalls, close: () => db.close() };
+  return { db, app, call, prove, clock, onChainCalls, tips, chainTx, checks, price, close: () => db.close() };
 }
 
 export function jarBody(slug: string, evm?: string, sol?: string, chains: EvmChainKey[] = ["base", "ethereum"]) {

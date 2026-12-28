@@ -16,6 +16,8 @@ export async function sendEvmTip(args: {
   recipient: string;
   amount: bigint;
   onStatus: (s: SendStatus) => void;
+  /** Called with the hash as soon as the wallet returns it, before it is mined. */
+  onSent?: (hash: Hex) => void;
 }): Promise<Hex> {
   const { chain, asset, recipient, amount, onStatus } = args;
   const account = getAccount(wagmiConfig);
@@ -49,8 +51,16 @@ export async function sendEvmTip(args: {
 
   onStatus("wallet");
   const hash = await sendTransaction(wagmiConfig, { chainId: tx.chainId, to: tx.to, value: tx.value, data, gas: (gas * 12n) / 10n });
+  args.onSent?.(hash);
   onStatus("confirming");
-  const receipt = await waitForTransactionReceipt(wagmiConfig, { chainId: tx.chainId, hash });
+  const receipt = await waitForTransactionReceipt(wagmiConfig, {
+    chainId: tx.chainId,
+    hash,
+    // The wallet sped it up or replaced it: the tip lands under the new hash.
+    onReplaced: (r) => {
+      if (r.reason !== "cancelled") args.onSent?.(r.transaction.hash);
+    },
+  });
   if (receipt.status !== "success") throw new TipCheckError("The transaction failed on chain. Nothing was sent.");
   return hash;
 }

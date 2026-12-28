@@ -12,10 +12,11 @@ import {
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
-import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, sendAndConfirmTransaction } from "@solana/web3.js";
+import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, sendAndConfirmTransaction, SystemProgram } from "@solana/web3.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   checkSolanaRecipient,
+  checkSolanaTip,
   nativeAsset,
   SOL_RENT_EXEMPT_MIN_LAMPORTS,
   solanaTransferInstructions,
@@ -128,5 +129,109 @@ describe("Solana tips on a local validator", () => {
     await expect(checkSolanaRecipient(conn, classic.address)).rejects.toThrow(/token account/); // a mint, also token-program owned
     await expect(checkSolanaRecipient(conn, TOKEN_PROGRAM_ID.toBase58())).rejects.toThrow(/program/);
     expect(await checkSolanaRecipient(conn, tipper.publicKey.toBase58())).toMatchObject({ exists: true });
+  });
+});
+
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function base58(bytes: Uint8Array): string {
+  let n = BigInt(`0x${Buffer.from(bytes).toString("hex") || "0"}`);
+  let out = "";
+  while (n > 0n) {
+    out = B58[Number(n % 58n)] + out;
+    n /= 58n;
+  }
+  for (const b of bytes) {
+    if (b !== 0) break;
+    out = `1${out}`;
+  }
+  return out;
+}
+
+describe("reading a Solana tip back from chain (what the API records)", () => {
+  const accepted = () => [classic, t22, nativeAsset("solana")];
+  const check = (signature: string, recipient: string, assets: Asset[] = accepted()) => checkSolanaTip({ connection: conn, signature, recipient, assets });
+
+  it("SOL, SPL and Token-2022 tips are confirmed with the exact amount", async () => {
+    const jar = Keypair.generate().publicKey.toBase58();
+    const sol = await sendTip(nativeAsset("solana"), jar, 5_000_000n);
+    expect(await check(sol.sig, jar)).toMatchObject({ status: "confirmed", amount: 5_000_000n, from: tipper.publicKey.toBase58(), to: jar });
+    const spl = await sendTip(classic, jar, 1_500_000n);
+    const r = await check(spl.sig, jar);
+    expect(r).toMatchObject({ status: "confirmed", amount: 1_500_000n });
+    if (r.status === "confirmed") expect(r.asset).toBe(classic);
+    const t = await sendTip(t22, jar, 2_000_000n);
+    const r22 = await check(t.sig, jar);
+    expect(r22).toMatchObject({ status: "confirmed", amount: 2_000_000n });
+    if (r22.status === "confirmed") {
+      expect(r22.asset).toBe(t22);
+      expect(r22.blockTime).toBeInstanceOf(Date);
+    }
+  });
+
+  it("refuses a tip to another wallet and a mint the jar does not take", async () => {
+    const jar = Keypair.generate().publicKey.toBase58();
+    const other = Keypair.generate().publicKey.toBase58();
+    const toOther = await sendTip(classic, other, 1_000_000n);
+    expect(await check(toOther.sig, jar)).toMatchObject({ status: "rejected", reason: "This transaction is not a tip to this jar" });
+    const spl = await sendTip(classic, jar, 1_000_000n);
+    expect(await check(spl.sig, jar, [nativeAsset("solana"), t22])).toMatchObject({ status: "rejected" });
+  });
+
+  it("refuses a transaction paying in two coins, and the jar paying itself", async () => {
+    const jar = Keypair.generate().publicKey.toBase58();
+    const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+    const both = toLegacyTransaction({
+      feePayer: tipper.publicKey.toBase58(),
+      instructions: [
+        ...solanaTransferInstructions({ asset: nativeAsset("solana"), from: tipper.publicKey.toBase58(), to: jar, amount: 1_000_000n }),
+        ...solanaTransferInstructions({ asset: classic, from: tipper.publicKey.toBase58(), to: jar, amount: 1_000_000n }),
+      ],
+      recentBlockhash: blockhash,
+      lastValidBlockHeight,
+    });
+    const sig = await sendAndConfirmTransaction(conn, both, [tipper], { commitment: "confirmed" });
+    expect(await check(sig, jar)).toMatchObject({ status: "rejected", reason: "This transaction pays the jar in more than one coin" });
+
+    const toSomeone = await sendTip(nativeAsset("solana"), jar, 1_000_000n);
+    expect(await check(toSomeone.sig, tipper.publicKey.toBase58())).toMatchObject({ status: "rejected", reason: "A wallet cannot tip itself" });
+  });
+
+  it("a transaction the jar wallet signed does not count (money in and straight out)", async () => {
+    const jar = Keypair.generate();
+    const sig0 = await conn.requestAirdrop(jar.publicKey, LAMPORTS_PER_SOL);
+    await conn.confirmTransaction({ signature: sig0, ...(await conn.getLatestBlockhash()) }, "confirmed");
+    const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+    const tx = toLegacyTransaction({
+      feePayer: tipper.publicKey.toBase58(),
+      instructions: [
+        SystemProgram.transfer({ fromPubkey: tipper.publicKey, toPubkey: jar.publicKey, lamports: 500_000_000 }),
+        SystemProgram.transfer({ fromPubkey: jar.publicKey, toPubkey: tipper.publicKey, lamports: 500_000_000 }),
+      ],
+      recentBlockhash: blockhash,
+      lastValidBlockHeight,
+    });
+    const sig = await sendAndConfirmTransaction(conn, tx, [tipper, jar], { commitment: "confirmed" });
+    expect(await check(sig, jar.publicKey.toBase58())).toMatchObject({ status: "rejected", reason: "The jar wallet signed this transaction" });
+  });
+
+  it("an unknown signature is still pending", async () => {
+    const fake = base58(new Uint8Array(64).fill(7));
+    expect(await check(fake, Keypair.generate().publicKey.toBase58())).toMatchObject({ status: "pending" });
+  });
+
+  it("two SOL transfers to the jar in one transaction are added up", async () => {
+    const jar = Keypair.generate().publicKey;
+    const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+    const tx = toLegacyTransaction({
+      feePayer: tipper.publicKey.toBase58(),
+      instructions: [
+        SystemProgram.transfer({ fromPubkey: tipper.publicKey, toPubkey: jar, lamports: 1_000_000 }),
+        SystemProgram.transfer({ fromPubkey: tipper.publicKey, toPubkey: jar, lamports: 2_000_000 }),
+      ],
+      recentBlockhash: blockhash,
+      lastValidBlockHeight,
+    });
+    const sig = await sendAndConfirmTransaction(conn, tx, [tipper], { commitment: "confirmed" });
+    expect(await check(sig, jar.toBase58())).toMatchObject({ status: "confirmed", amount: 3_000_000n });
   });
 });

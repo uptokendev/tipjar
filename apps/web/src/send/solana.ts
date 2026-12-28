@@ -27,6 +27,8 @@ export async function sendSolanaTip(args: {
   recipient: string;
   amount: bigint;
   onStatus: (s: SendStatus) => void;
+  /** Called with the signature as soon as the wallet returns it, before it is confirmed. */
+  onSent?: (signature: string) => void;
 }): Promise<string> {
   const { connection, wallet, asset, recipient, amount, onStatus } = args;
   if (!wallet.publicKey) throw new TipCheckError("Connect a wallet first.");
@@ -66,6 +68,7 @@ export async function sendSolanaTip(args: {
 
   onStatus("wallet");
   const signature = await wallet.sendTransaction(tx, connection, { preflightCommitment: "confirmed" });
+  args.onSent?.(signature);
   onStatus("confirming");
   const res = await connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
   if (res.value.err) throw new TipCheckError("The transaction failed on chain. Nothing was sent.");

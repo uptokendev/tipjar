@@ -53,8 +53,10 @@ function LoadJar({ slug, children }: { slug: string; children: (jar: NonNullable
 
 export function App() {
   const r = useMemo(route, []);
+  // Opened from a website's tip button: a small window, no footer.
+  const embed = new URLSearchParams(window.location.search).has("embed");
   return (
-    <div className="shell">
+    <div className={`shell${embed ? " embed" : ""}`}>
       {NETWORK === "testnet" && <div className="testnet-bar">Testnet. Tips here use test coins with no value.</div>}
       <main className="main">
         {r.kind === "home" && <Home />}
@@ -64,7 +66,7 @@ export function App() {
         {r.kind === "edit" && <LoadJar slug={r.slug}>{(jar) => <JarEditor mode="edit" jar={jar} />}</LoadJar>}
         {r.kind === "missing" && <Missing reason={r.reason} />}
       </main>
-      <footer className="footer">
+      <footer className={embed ? "footer footer-embed" : "footer"}>
         <span>Tips go straight from your wallet to the project's wallet. This site never holds funds.</span>
         <span>
           <a href={REPO_URL} target="_blank" rel="noreferrer">Open source</a> · by MemeWarzone

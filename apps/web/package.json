@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.json && vite build",
+    "build": "tsc -p tsconfig.json && npm run build -w @tipjar/embed && vite build && cp ../../packages/embed/dist/embed.js dist/embed.js",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json"
   },

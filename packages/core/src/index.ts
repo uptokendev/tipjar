@@ -6,3 +6,5 @@ export * from "./evm.js";
 export * from "./solana.js";
 export * from "./jar.js";
 export * from "./proof.js";
+export * from "./verify.js";
+export * from "./tiptext.js";

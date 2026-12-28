@@ -15,7 +15,8 @@ import { EVM_CHAIN_KEYS, networkInfo, type Network } from "./chains.js";
 import type { Jar } from "./jar.js";
 
 export type ProofKind = "evm" | "solana";
-export type ProofAction = "create" | "edit";
+export type ProofAction = "create" | "edit" | "hide" | "show" | "remove";
+export const PROOF_ACTIONS: readonly ProofAction[] = ["create", "edit", "hide", "show", "remove"];
 
 /** How long a challenge can be signed and used. */
 export const PROOF_TTL_SECONDS = 10 * 60;
@@ -32,8 +33,10 @@ export interface ProofChallenge {
   /** EVM chain id shown in the message (any of ours; signatures are checked per chain anyway). */
   evmChainId?: number;
   network: Network;
-  /** The receiving wallets the jar will have after this action. Named in the message. */
-  wallets: Jar["wallets"];
+  /** create/edit: the receiving wallets the jar will have after this action. Named in the message. */
+  wallets?: Jar["wallets"];
+  /** hide/show/remove: the tip whose message is hidden, shown again, or that is taken off the jar. */
+  tipId?: string;
   issuedAt: Date;
   expiresAt: Date;
 }
@@ -59,14 +62,35 @@ export function describeWallets(wallets: Jar["wallets"], network: Network): stri
   return parts.join("; ");
 }
 
-export function proofStatement(action: ProofAction, slug: string, wallets: Jar["wallets"], network: Network): string {
+/**
+ * What a signature commits to besides the jar: the wallet set for create/edit, the tip
+ * for hide/show. The server stores it with the challenge and refuses any mismatch.
+ */
+export function proofIntent(action: ProofAction, subject: { wallets?: Jar["wallets"]; tipId?: string }): string {
+  if (action === "create" || action === "edit") {
+    if (!subject.wallets) throw new Error("wallets are required to create or change a jar");
+    return walletsIntent(subject.wallets);
+  }
+  if (!subject.tipId || !/^[0-9]{1,18}$/.test(subject.tipId)) throw new Error("tipId is required to hide, show or remove a tip");
+  return `${action}:${subject.tipId}`;
+}
+
+export function proofStatement(action: ProofAction, slug: string, subject: { wallets?: Jar["wallets"]; tipId?: string }, network: Network): string {
+  const free = "This is free and sends no transaction.";
+  if (action === "hide" || action === "show" || action === "remove") {
+    proofIntent(action, subject);
+    const tip = `tip #${subject.tipId}`;
+    const what = action === "hide" ? `hide the message of ${tip}` : action === "show" ? `show ${tip} in full again` : `remove ${tip} from the list and the total`;
+    return `Prove you own this wallet to ${what} on the tip jar "${slug}". ${free}`;
+  }
   const verb = action === "create" ? "create" : "change";
-  return `Prove you own this wallet to ${verb} the tip jar "${slug}". Tips will go to: ${describeWallets(wallets, network)}. This is free and sends no transaction.`;
+  if (!subject.wallets) throw new Error("wallets are required to create or change a jar");
+  return `Prove you own this wallet to ${verb} the tip jar "${slug}". Tips will go to: ${describeWallets(subject.wallets, network)}. ${free}`;
 }
 
 export function buildProofMessage(c: ProofChallenge): string {
   const url = new URL(c.origin);
-  const statement = proofStatement(c.action, c.slug, c.wallets, c.network);
+  const statement = proofStatement(c.action, c.slug, { wallets: c.wallets, tipId: c.tipId }, c.network);
   if (c.kind === "evm") {
     if (!c.evmChainId) throw new Error("evmChainId is required for an EVM proof");
     return createSiweMessage({

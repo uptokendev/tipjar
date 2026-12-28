@@ -4,6 +4,7 @@ import {
   assetsFor,
   CHAINS,
   centsToUnits,
+  cleanTipText,
   explorerAddressUrl,
   explorerTxUrl,
   formatCents,
@@ -12,6 +13,8 @@ import {
   networkInfo,
   parseUsdToCents,
   PRESET_TIPS_CENTS,
+  TIP_MESSAGE_MAX,
+  TIP_NAME_MAX,
   type AssetId,
   type ChainKey,
   type EvmChainKey,
@@ -19,8 +22,10 @@ import {
 } from "@tipjar/core";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
-import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAccount, useConnect, useDisconnect } from "wagmi";
+import { claimTip, getTipStatus, type TipStatus } from "../api";
 import { NETWORK } from "../config";
 import { usePrices } from "../hooks/usePrices";
 import { friendlyError } from "../send/errors";
@@ -34,12 +39,57 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 type Phase = { kind: "idle" } | { kind: "busy"; status: SendStatus } | { kind: "done"; tx: string; cents: bigint; symbol: string; chain: ChainKey } | { kind: "error"; message: string };
 
+/** Where the tip stands on the jar's list of tips. */
+type TipRecord = { status: TipStatus | "unknown"; reason?: string };
+
+function textCheck(value: string, field: "name" | "message"): { text?: string; error?: string } {
+  try {
+    return { text: cleanTipText(value, field) };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
   const [presetCents, setPresetCents] = useState<bigint | null>(500n);
   const [custom, setCustom] = useState("");
   const [chain, setChain] = useState<ChainKey>(() => CHEAP_ORDER.find((c) => chains.includes(c)) ?? chains[0]!);
   const [assetId, setAssetId] = useState<AssetId>("usdc");
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const [tipName, setTipName] = useState("");
+  const [tipMessage, setTipMessage] = useState("");
+  const [record, setRecord] = useState<TipRecord | null>(null);
+  const claimed = useRef<{ chain: ChainKey; tx: string; name?: string; message?: string } | null>(null);
+  const queryClient = useQueryClient();
+  // A preview jar (built from a link) is not registered, so its tips are not listed.
+  const recordable = jar.slug !== "preview";
+  const nameCheck = textCheck(tipName, "name");
+  const messageCheck = textCheck(tipMessage, "message");
+  const textError = nameCheck.error ?? messageCheck.error;
+  const recordStatus = record?.status;
+
+  // After sending: follow the claim until the chain decides (about 2 minutes here; the
+  // server keeps checking for an hour if this tab closes). Reads `claimed` on every tick,
+  // so a sped-up or replaced transaction is followed under its new hash.
+  useEffect(() => {
+    if (phase.kind !== "done" || !recordable || !claimed.current) return;
+    if (recordStatus && recordStatus !== "pending" && recordStatus !== "unknown") return;
+    let tries = 0;
+    const timer = setInterval(() => {
+      const cur = claimed.current;
+      if (++tries > 30 || !cur) return clearInterval(timer);
+      getTipStatus(jar.slug, cur.chain, cur.tx)
+        .then((r) => {
+          setRecord({ status: r.status, reason: r.reason });
+          if (r.status === "confirmed") void queryClient.invalidateQueries({ queryKey: ["tips", jar.slug] });
+        })
+        .catch((e: { status?: number }) => {
+          // The first claim never arrived (network, busy server): send it again.
+          if (e?.status === 404) claimTip({ slug: jar.slug, chain: cur.chain, tx: cur.tx, name: cur.name, message: cur.message }).catch(() => {});
+        });
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [phase.kind, recordStatus, recordable, jar.slug, queryClient]);
 
   const { priceOf, error: priceError } = usePrices(chains);
   const assets = useMemo(() => assetsFor(chain, NETWORK), [chain]);
@@ -99,14 +149,26 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
   const busy = phase.kind === "busy";
 
   async function send() {
-    if (!units || cents === null) return;
+    if (!units || cents === null || textError) return;
     setPhase({ kind: "busy", status: "checking" });
+    setRecord(null);
+    claimed.current = null;
     try {
       const onStatus = (status: SendStatus) => setPhase({ kind: "busy", status });
+      // Record the tip the moment the wallet hands back its id: a claim made before the
+      // transaction is mined is the one that keeps the name and message.
+      const onSent = (tx: string) => {
+        if (!recordable) return;
+        claimed.current = { chain, tx, name: nameCheck.text, message: messageCheck.text };
+        setRecord({ status: "unknown" });
+        claimTip({ slug: jar.slug, chain, tx, name: nameCheck.text, message: messageCheck.text })
+          .then((r) => setRecord({ status: r.status, reason: r.reason }))
+          .catch(() => {});
+      };
       const tx =
         kind === "evm"
-          ? await sendEvmTip({ chain: chain as EvmChainKey, asset, recipient, amount: units, onStatus })
-          : await sendSolanaTip({ connection, wallet: sol, asset, recipient, amount: units, onStatus });
+          ? await sendEvmTip({ chain: chain as EvmChainKey, asset, recipient, amount: units, onStatus, onSent })
+          : await sendSolanaTip({ connection, wallet: sol, asset, recipient, amount: units, onStatus, onSent });
       setPhase({ kind: "done", tx, cents, symbol: asset.symbol, chain });
     } catch (e) {
       setPhase({ kind: "error", message: friendlyError(e) });
@@ -114,15 +176,31 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
   }
 
   if (phase.kind === "done") {
+    const jarUrl = `${window.location.origin}/${jar.slug}`;
+    const share = `https://x.com/intent/post?text=${encodeURIComponent(`I just tipped ${jar.name}.`)}&url=${encodeURIComponent(jarUrl)}`;
     return (
       <div className="card done">
         <h2>Thank you</h2>
         <p>
           {formatCents(phase.cents)} in {phase.symbol} reached {jar.name} on {networkInfo(phase.chain, NETWORK).name}.
         </p>
+        {recordable && record && (
+          <p className="muted small">
+            {record.status === "confirmed"
+              ? "Your tip is on the jar's list of tips."
+              : record.status === "rejected"
+                ? `Not added to the jar's list of tips: ${record.reason ?? "the check failed"}. The tip itself went through.`
+                : "Adding it to the jar's list of tips…"}
+          </p>
+        )}
         <a href={explorerTxUrl(phase.chain, NETWORK, phase.tx)} target="_blank" rel="noreferrer">
           View the transaction
         </a>
+        {recordable && (
+          <a className="button secondary" href={share} target="_blank" rel="noreferrer">
+            Share on X
+          </a>
+        )}
         <button className="button secondary" onClick={() => setPhase({ kind: "idle" })}>
           Send another tip
         </button>
@@ -181,6 +259,22 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
       </div>
       {!asset.usdPegged && priceError && <div className="hint error">{priceError.message}</div>}
 
+      {recordable && (
+        <>
+          <label className="field">
+            <span className="label">Your name (optional)</span>
+            <input value={tipName} maxLength={TIP_NAME_MAX * 2} disabled={busy} placeholder="Shown with your tip" onChange={(e) => setTipName(e.target.value)} />
+          </label>
+          <label className="field">
+            <span className="label">
+              Message (optional) <span className="muted small">{[...tipMessage].length}/{TIP_MESSAGE_MAX}</span>
+            </span>
+            <textarea rows={2} value={tipMessage} disabled={busy} placeholder="Say thanks. No links." onChange={(e) => setTipMessage(e.target.value)} />
+          </label>
+          {textError && <div className="hint error">{textError}</div>}
+        </>
+      )}
+
       <div className="summary">
         {units !== null && cents !== null ? (
           <>
@@ -224,7 +318,7 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
         </div>
       ) : (
         <>
-          <button className="button primary" disabled={busy || !units || !!amountError} onClick={send}>
+          <button className="button primary" disabled={busy || !units || !!amountError || !!textError} onClick={send}>
             {busy
               ? phase.status === "checking"
                 ? "Checking…"

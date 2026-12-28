@@ -68,3 +68,14 @@ code { background: var(--bg); padding: 0 0.25rem; border-radius: 4px; }
 .field input { border: 1px solid var(--line); border-radius: 8px; padding: 0.55rem 0.7rem; font: inherit; color: var(--ink); }
 
 .done { display: flex; flex-direction: column; gap: 0.6rem; }
+
+.warn-card { background: var(--warn-bg); border-color: #f3d9a4; font-size: 0.9rem; }
+.edit-link { margin-top: 0.5rem; }
+.wallet-box { border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem; margin-bottom: 0.75rem; }
+.wallet-box .row { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.checks { display: flex; flex-wrap: wrap; gap: 0.4rem 0.9rem; margin: 0.5rem 0; font-size: 0.9rem; }
+.checks label { display: flex; gap: 0.3rem; align-items: center; }
+.ok { color: #067647; font-weight: 600; font-size: 0.9rem; }
+.field textarea { border: 1px solid var(--line); border-radius: 8px; padding: 0.55rem 0.7rem; font: inherit; color: var(--ink); resize: vertical; }
+.copy-row { display: flex; gap: 0.5rem; align-items: center; }
+.copy-row input { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 0.55rem 0.7rem; font: inherit; }

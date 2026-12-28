@@ -25,7 +25,7 @@ export interface Jar {
 
 export class JarError extends Error {}
 
-const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,38})[a-z0-9]$/;
+export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,38})[a-z0-9]$/;
 
 function cleanText(value: unknown, field: string, max: number, required = false): string | undefined {
   if (value === undefined || value === null || value === "") {

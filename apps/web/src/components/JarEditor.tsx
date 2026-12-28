@@ -1,0 +1,401 @@
+/**
+ * Create or change a jar. Each receiving wallet is added from the connected wallet
+ * (never typed), then proven with one free signature. Changing a jar also needs a
+ * signature from a wallet that is on it now.
+ */
+import {
+  EVM_CHAIN_KEYS,
+  isReservedSlug,
+  networkInfo,
+  parseJar,
+  SLUG_RE,
+  slugify,
+  type EvmChainKey,
+  type Jar,
+  type ProofKind,
+  walletsIntent,
+} from "@tipjar/core";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { WalletReadyState } from "@solana/wallet-adapter-base";
+import { useEffect, useMemo, useState } from "react";
+import { useAccount, useConnect, useDisconnect, useSignMessage } from "wagmi";
+import { checkSlug, createChallenge, createJar, updateJar, type Proof, type PublicJar } from "../api";
+import { NETWORK } from "../config";
+import { friendlyError } from "../send/errors";
+
+type Props = { mode: "create" } | { mode: "edit"; jar: PublicJar };
+
+interface SignedProof extends Proof {
+  kind: ProofKind;
+  address: string;
+  /** The jar name and the exact receiving wallets the signature is bound to. */
+  slug: string;
+  intent: string;
+}
+
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const key = (kind: ProofKind, address: string) => `${kind}:${address}`;
+const toBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+
+export function JarEditor(props: Props) {
+  const initial = props.mode === "edit" ? props.jar : undefined;
+  const [name, setName] = useState(initial?.name ?? "");
+  const [slug, setSlug] = useState(initial?.slug ?? "");
+  const [slugTouched, setSlugTouched] = useState(props.mode === "edit");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [logoUrl, setLogoUrl] = useState(initial?.logoUrl ?? "");
+  const [website, setWebsite] = useState(initial?.links?.website ?? "");
+  const [x, setX] = useState(initial?.links?.x ?? "");
+  const [github, setGithub] = useState(initial?.links?.github ?? "");
+  const [evmWallet, setEvmWallet] = useState<{ address: string; chains: EvmChainKey[] } | null>(initial?.wallets.evm ?? null);
+  const [solWallet, setSolWallet] = useState<{ address: string } | null>(initial?.wallets.solana ?? null);
+  const [proofs, setProofs] = useState<SignedProof[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [slugStatus, setSlugStatus] = useState<{ available: boolean; reason?: string } | null>(null);
+  const [created, setCreated] = useState<PublicJar | null>(null);
+
+  // Suggest the slug from the name until the user edits it.
+  useEffect(() => {
+    if (!slugTouched) setSlug(slugify(name));
+  }, [name, slugTouched]);
+
+  // Is the name free? (create only)
+  useEffect(() => {
+    if (props.mode !== "create") return;
+    setSlugStatus(null);
+    if (!slug) return;
+    if (!SLUG_RE.test(slug)) return setSlugStatus({ available: false, reason: "Use a-z, 0-9 and dashes, 3 to 40 characters" });
+    if (isReservedSlug(slug)) return setSlugStatus({ available: false, reason: "That name is reserved" });
+    const t = setTimeout(() => {
+      checkSlug(slug).then(setSlugStatus).catch(() => setSlugStatus(null));
+    }, 350);
+    return () => clearTimeout(t);
+  }, [slug, props.mode]);
+
+  const evm = useAccount();
+  const { connectors, connect, isPending: evmConnecting } = useConnect();
+  const { disconnect: evmDisconnect } = useDisconnect();
+  const { signMessageAsync } = useSignMessage();
+  const sol = useWallet();
+  const [solWanted, setSolWanted] = useState(false);
+  useEffect(() => {
+    if (solWanted && sol.wallet && !sol.connected && !sol.connecting) {
+      sol.connect().catch((e) => setError(friendlyError(e)));
+      setSolWanted(false);
+    }
+  }, [solWanted, sol]);
+
+  const announced = connectors.some((c) => c.type === "injected" && c.id !== "injected");
+  const hasInjected = typeof window !== "undefined" && "ethereum" in window;
+  const evmConnectors = connectors.filter((c) => !(c.id === "injected" && (announced || !hasInjected)));
+  const solWallets = sol.wallets.filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable);
+
+  const currentWallets = useMemo(() => {
+    const out = new Set<string>();
+    if (initial?.wallets.evm) out.add(key("evm", initial.wallets.evm.address));
+    if (initial?.wallets.solana) out.add(key("solana", initial.wallets.solana.address));
+    return out;
+  }, [initial]);
+
+  const newWallets: Jar["wallets"] = { ...(evmWallet ? { evm: evmWallet } : {}), ...(solWallet ? { solana: solWallet } : {}) };
+  const hasWallet = !!(evmWallet || solWallet);
+  const intentNow = walletsIntent(newWallets);
+  // A signature names the wallets it was made for; after any wallet or network change it no longer counts.
+  const valid = (p: SignedProof) => p.slug === slug && p.intent === intentNow;
+  const proofFor = (kind: ProofKind, address: string) => proofs.find((p) => p.kind === kind && p.address === address && valid(p));
+
+  async function sign(kind: ProofKind, address: string) {
+    setError(null);
+    setBusy(`sign-${kind}-${address}`);
+    try {
+      if (kind === "evm" && evm.address !== address) throw new Error(`Switch your wallet to ${short(address)} to sign`);
+      if (kind === "solana" && sol.publicKey?.toBase58() !== address) throw new Error(`Switch your Solana wallet to ${short(address)} to sign`);
+      if (!hasWallet) throw new Error("Add a receiving wallet first");
+      const ch = await createChallenge({ kind, address, action: props.mode, slug, wallets: newWallets, evmChainId: evm.chainId });
+      let signature: string;
+      if (kind === "evm") {
+        signature = await signMessageAsync({ message: ch.message, account: address as `0x${string}` });
+      } else {
+        if (!sol.signMessage) throw new Error("This Solana wallet cannot sign messages. Try Phantom, Solflare or Backpack.");
+        signature = toBase64(await sol.signMessage(new TextEncoder().encode(ch.message)));
+      }
+      setProofs((ps) => [...ps.filter((p) => !(p.kind === kind && p.address === address)), { kind, address, slug, intent: intentNow, nonce: ch.nonce, signature }]);
+    } catch (e) {
+      setError(friendlyError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function buildJar(): Jar {
+    return parseJar({
+      slug,
+      name,
+      description,
+      logoUrl,
+      links: { website, x, github },
+      wallets: {
+        ...(evmWallet ? { evm: evmWallet } : {}),
+        ...(solWallet ? { solana: solWallet } : {}),
+      },
+    });
+  }
+
+  async function submit() {
+    setError(null);
+    let jar: Jar;
+    try {
+      jar = buildJar();
+    } catch (e) {
+      return setError((e as Error).message);
+    }
+    const wanted = new Set<string>([...(jar.wallets.evm ? [key("evm", jar.wallets.evm.address)] : []), ...(jar.wallets.solana ? [key("solana", jar.wallets.solana.address)] : [])]);
+    // Send signatures for wallets on the new jar, plus (when editing) wallets on it now.
+    const send = proofs.filter((p) => valid(p) && (wanted.has(key(p.kind, p.address)) || currentWallets.has(key(p.kind, p.address))));
+    if (send.length === 0) return setError(props.mode === "create" ? "Sign with each wallet first" : "Sign with a wallet that is on this jar now");
+    setBusy("submit");
+    try {
+      if (props.mode === "create") {
+        setCreated(await createJar(jar, send));
+      } else {
+        await updateJar(slug, jar, send);
+        window.location.href = `/${slug}`;
+      }
+    } catch (e) {
+      setError(friendlyError(e));
+      // A used or expired signature cannot be sent again.
+      setProofs([]);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (created) {
+    const url = `${window.location.origin}/${created.slug}`;
+    return (
+      <div className="card done">
+        <h2>Your tip jar is live</h2>
+        <p>Share this link. Anyone can tip {created.name} from $1.</p>
+        <div className="copy-row">
+          <input readOnly value={url} onFocus={(e) => e.target.select()} />
+          <button className="button secondary" onClick={() => navigator.clipboard?.writeText(url)}>
+            Copy
+          </button>
+        </div>
+        <a className="button primary" href={`/${created.slug}`}>
+          Open the jar
+        </a>
+      </div>
+    );
+  }
+
+  const evmConnected = evm.isConnected && evm.address;
+  const solConnected = sol.connected && sol.publicKey;
+  const needOwnerSig = props.mode === "edit" && !proofs.some((p) => valid(p) && currentWallets.has(key(p.kind, p.address)));
+  const staleSignature = proofs.length > 0 && proofs.some((p) => !valid(p));
+
+  const walletStatus = (kind: ProofKind, address: string, forApproval = false) => {
+    const proven = proofFor(kind, address);
+    const isCurrent = currentWallets.has(key(kind, address));
+    if (proven) return <span className="ok">Signed</span>;
+    const connectedAs = kind === "evm" ? evm.address : sol.publicKey?.toBase58();
+    // Wallets already on the jar sign in the "Approve the change" box, not here.
+    if (props.mode === "edit" && isCurrent && !forApproval) return <span className="muted small">On the jar now</span>;
+    if (!hasWallet) return <span className="muted small">Add a receiving wallet first</span>;
+    if (connectedAs !== address) return <span className="muted small">Connect {short(address)} to sign</span>;
+    return (
+      <button className="button secondary" disabled={!!busy || (props.mode === "create" && !slugStatus?.available)} onClick={() => sign(kind, address)}>
+        {busy === `sign-${kind}-${address}` ? "Check your wallet…" : "Sign to prove it is yours"}
+      </button>
+    );
+  };
+
+  return (
+    <>
+      <div className="card">
+        <h1>{props.mode === "create" ? "Create a tip jar" : `Change ${initial!.name}`}</h1>
+        {props.mode === "edit" && (
+          <p className="muted">
+            Sign with a wallet that is on this jar now. A wallet you add must sign too. If you change a receiving wallet, the jar
+            page shows a warning for 7 days.
+          </p>
+        )}
+        <label className="field">
+          <span>Project name</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="My Project" />
+        </label>
+        {props.mode === "create" ? (
+          <label className="field">
+            <span>Link</span>
+            <div className="copy-row">
+              <span className="muted small">{window.location.host}/</span>
+              <input
+                value={slug}
+                maxLength={40}
+                onChange={(e) => {
+                  setSlugTouched(true);
+                  setSlug(e.target.value.toLowerCase());
+                }}
+                placeholder="my-project"
+                spellCheck={false}
+              />
+            </div>
+            {slugStatus && (slugStatus.available ? <span className="ok">Free</span> : <span className="hint error">{slugStatus.reason}</span>)}
+          </label>
+        ) : (
+          <p className="muted small">
+            Link: {window.location.host}/{slug} (cannot change)
+          </p>
+        )}
+        <label className="field">
+          <span>Short description</span>
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={280} rows={2} placeholder="What the project does, in one or two sentences." />
+        </label>
+        <label className="field">
+          <span>Logo link (https)</span>
+          <input value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://…/logo.png" spellCheck={false} />
+        </label>
+        <label className="field">
+          <span>Website</span>
+          <input value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://" spellCheck={false} />
+        </label>
+        <label className="field">
+          <span>X</span>
+          <input value={x} onChange={(e) => setX(e.target.value)} placeholder="https://x.com/…" spellCheck={false} />
+        </label>
+        <label className="field">
+          <span>GitHub</span>
+          <input value={github} onChange={(e) => setGithub(e.target.value)} placeholder="https://github.com/…" spellCheck={false} />
+        </label>
+      </div>
+
+      <div className="card">
+        <h2>Wallets that receive tips</h2>
+        <p className="muted small">Add at least one. Tips go straight to these wallets. Each wallet signs one free message to prove it is yours.</p>
+
+        <div className="label">EVM wallet (Ethereum, Base, Arbitrum, BNB Chain, Robinhood Chain)</div>
+        {evmWallet ? (
+          <div className="wallet-box">
+            <div className="row">
+              <span className="mono">{evmWallet.address}</span>
+              {walletStatus("evm", evmWallet.address)}
+            </div>
+            <div className="checks">
+              {EVM_CHAIN_KEYS.map((c) => (
+                <label key={c}>
+                  <input
+                    type="checkbox"
+                    checked={evmWallet.chains.includes(c)}
+                    onChange={(e) =>
+                      setEvmWallet({ ...evmWallet, chains: e.target.checked ? EVM_CHAIN_KEYS.filter((k) => k === c || evmWallet.chains.includes(k)) : evmWallet.chains.filter((k) => k !== c) })
+                    }
+                  />
+                  {networkInfo(c, NETWORK).name}
+                </label>
+              ))}
+            </div>
+            <button className="link" onClick={() => setEvmWallet(null)}>
+              Remove this wallet
+            </button>
+          </div>
+        ) : evmConnected ? (
+          <div className="chips">
+            <button className="button secondary" onClick={() => setEvmWallet({ address: evm.address!, chains: [...EVM_CHAIN_KEYS] })}>
+              Use {short(evm.address!)}
+            </button>
+            <button className="link" onClick={() => evmDisconnect()}>
+              Use another wallet
+            </button>
+          </div>
+        ) : (
+          <div className="chips">
+            {evmConnectors.map((c) => (
+              <button key={c.uid} className="button secondary" disabled={evmConnecting} onClick={() => connect({ connector: c })}>
+                {c.icon && <img src={c.icon} alt="" className="wallet-icon" />}
+                {c.id === "injected" ? "Browser wallet" : c.name}
+              </button>
+            ))}
+            {evmConnectors.length === 0 && <span className="hint">No EVM wallet found in this browser.</span>}
+          </div>
+        )}
+        {evmWallet && evmConnected && evm.address !== evmWallet.address && !proofFor("evm", evmWallet.address) && (
+          <div className="hint">
+            Connected: {short(evm.address!)}.{" "}
+            <button className="link" onClick={() => evmDisconnect()}>
+              Disconnect
+            </button>
+          </div>
+        )}
+
+        <div className="label">Solana wallet</div>
+        {solWallet ? (
+          <div className="wallet-box">
+            <div className="row">
+              <span className="mono">{solWallet.address}</span>
+              {walletStatus("solana", solWallet.address)}
+            </div>
+            <button className="link" onClick={() => setSolWallet(null)}>
+              Remove this wallet
+            </button>
+          </div>
+        ) : solConnected ? (
+          <div className="chips">
+            <button className="button secondary" onClick={() => setSolWallet({ address: sol.publicKey!.toBase58() })}>
+              Use {short(sol.publicKey!.toBase58())}
+            </button>
+            <button className="link" onClick={() => sol.disconnect()}>
+              Use another wallet
+            </button>
+          </div>
+        ) : (
+          <div className="chips">
+            {solWallets.map((w) => (
+              <button key={w.adapter.name} className="button secondary" disabled={sol.connecting} onClick={() => { sol.select(w.adapter.name); setSolWanted(true); }}>
+                {w.adapter.icon && <img src={w.adapter.icon} alt="" className="wallet-icon" />}
+                {w.adapter.name}
+              </button>
+            ))}
+            {solWallets.length === 0 && <span className="hint">No Solana wallet found in this browser.</span>}
+          </div>
+        )}
+
+        {staleSignature && <div className="hint">You changed the wallets after signing. Sign again: the message names the wallets.</div>}
+      </div>
+
+      {props.mode === "edit" && (
+        <div className="card">
+          <h2>Approve the change</h2>
+          <p className="muted small">
+            Sign with one wallet that is on this jar now. The message lists the wallets the jar will have, so make your wallet
+            changes above first.
+          </p>
+          {initial!.wallets.evm && (
+            <div className="wallet-box">
+              <div className="row">
+                <span className="mono">{initial!.wallets.evm.address}</span>
+                {walletStatus("evm", initial!.wallets.evm.address, true)}
+              </div>
+            </div>
+          )}
+          {initial!.wallets.solana && (
+            <div className="wallet-box">
+              <div className="row">
+                <span className="mono">{initial!.wallets.solana.address}</span>
+                {walletStatus("solana", initial!.wallets.solana.address, true)}
+              </div>
+            </div>
+          )}
+          {needOwnerSig && <div className="hint">Connect one of these wallets in your wallet app to sign.</div>}
+        </div>
+      )}
+
+      <div className="card">
+        <button className="button primary" disabled={!!busy || (props.mode === "create" && !slugStatus?.available)} onClick={submit}>
+          {busy === "submit" ? "Saving…" : props.mode === "create" ? "Create the jar" : "Save changes"}
+        </button>
+        {error && <div className="hint error">{error}</div>}
+      </div>
+    </>
+  );
+}

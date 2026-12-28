@@ -1,0 +1,120 @@
+/**
+ * Wallet ownership proofs: the text a project signs to prove a wallet is theirs.
+ *
+ * EVM uses Sign-In with Ethereum (EIP-4361) and Solana uses Sign-In with Solana, the
+ * same layout. Wallets recognise these formats and check that the domain in the
+ * message is the site asking, which stops a copycat site from collecting signatures
+ * for ours.
+ *
+ * The server builds the message, stores it with a single-use nonce, and later verifies
+ * the signature against exactly that stored text. Signing is free: no transaction.
+ */
+
+import { createSiweMessage } from "viem/siwe";
+import { EVM_CHAIN_KEYS, networkInfo, type Network } from "./chains.js";
+import type { Jar } from "./jar.js";
+
+export type ProofKind = "evm" | "solana";
+export type ProofAction = "create" | "edit";
+
+/** How long a challenge can be signed and used. */
+export const PROOF_TTL_SECONDS = 10 * 60;
+
+export interface ProofChallenge {
+  kind: ProofKind;
+  /** Normalised address (EVM checksummed, Solana base58). */
+  address: string;
+  action: ProofAction;
+  slug: string;
+  nonce: string;
+  /** Site origin, e.g. https://tip.memewar.zone */
+  origin: string;
+  /** EVM chain id shown in the message (any of ours; signatures are checked per chain anyway). */
+  evmChainId?: number;
+  network: Network;
+  /** The receiving wallets the jar will have after this action. Named in the message. */
+  wallets: Jar["wallets"];
+  issuedAt: Date;
+  expiresAt: Date;
+}
+
+/**
+ * One canonical string for a set of receiving wallets. A signature only counts for a
+ * jar whose wallets give exactly this string, so a signature cannot be reused to set
+ * other wallets than the ones the signer saw.
+ */
+export function walletsIntent(wallets: Jar["wallets"]): string {
+  const evm = wallets.evm ? { address: wallets.evm.address, chains: EVM_CHAIN_KEYS.filter((k) => wallets.evm!.chains.includes(k)) } : null;
+  return JSON.stringify({ evm, solana: wallets.solana?.address ?? null });
+}
+
+/** "EVM 0x... on Base, Ethereum; Solana 9x..." for the signed message. */
+export function describeWallets(wallets: Jar["wallets"], network: Network): string {
+  const parts: string[] = [];
+  if (wallets.evm) {
+    const names = EVM_CHAIN_KEYS.filter((k) => wallets.evm!.chains.includes(k)).map((k) => networkInfo(k, network).name);
+    parts.push(`EVM ${wallets.evm.address} on ${names.join(", ")}`);
+  }
+  if (wallets.solana) parts.push(`Solana ${wallets.solana.address}`);
+  return parts.join("; ");
+}
+
+export function proofStatement(action: ProofAction, slug: string, wallets: Jar["wallets"], network: Network): string {
+  const verb = action === "create" ? "create" : "change";
+  return `Prove you own this wallet to ${verb} the tip jar "${slug}". Tips will go to: ${describeWallets(wallets, network)}. This is free and sends no transaction.`;
+}
+
+export function buildProofMessage(c: ProofChallenge): string {
+  const url = new URL(c.origin);
+  const statement = proofStatement(c.action, c.slug, c.wallets, c.network);
+  if (c.kind === "evm") {
+    if (!c.evmChainId) throw new Error("evmChainId is required for an EVM proof");
+    return createSiweMessage({
+      domain: url.host,
+      address: c.address as `0x${string}`,
+      statement,
+      uri: url.origin,
+      version: "1",
+      chainId: c.evmChainId,
+      nonce: c.nonce,
+      issuedAt: c.issuedAt,
+      expirationTime: c.expiresAt,
+    });
+  }
+  return [
+    `${url.host} wants you to sign in with your Solana account:`,
+    c.address,
+    "",
+    statement,
+    "",
+    `URI: ${url.origin}`,
+    "Version: 1",
+    `Chain ID: ${c.network === "mainnet" ? "mainnet" : "devnet"}`,
+    `Nonce: ${c.nonce}`,
+    `Issued At: ${c.issuedAt.toISOString()}`,
+    `Expiration Time: ${c.expiresAt.toISOString()}`,
+  ].join("\n");
+}
+
+/** Words a jar cannot be called, because the site uses them as paths. */
+export const RESERVED_SLUGS = new Set([
+  "about", "admin", "api", "app", "assets", "badge", "badges", "blog", "dashboard", "docs", "edit",
+  "embed", "faq", "help", "home", "jar", "jars", "login", "logout", "new", "preview", "privacy",
+  "settings", "signin", "signup", "static", "status", "support", "terms", "tip", "tips", "www",
+]);
+
+export function isReservedSlug(slug: string): boolean {
+  return RESERVED_SLUGS.has(slug.toLowerCase());
+}
+
+/** Suggests a slug from a project name: "My Cool Project!" -> "my-cool-project". */
+export function slugify(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/g, "");
+}

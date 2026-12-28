@@ -1,0 +1,27 @@
+{
+  "name": "@tipjar/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run test/unit",
+    "test:local": "vitest run test/local --no-file-parallelism --testTimeout=90000 --hookTimeout=240000",
+    "verify:assets": "tsx scripts/verify-assets.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@solana/spl-token": "^0.4.13",
+    "@solana/web3.js": "^1.98.4",
+    "viem": "^2.31.0"
+  },
+  "devDependencies": {
+    "solc": "0.8.28",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0",
+    "@types/node": "^20.17.0"
+  }
+}

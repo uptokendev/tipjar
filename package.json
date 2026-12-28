@@ -1,0 +1,20 @@
+{
+  "name": "tipjar",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "npm run test -w @tipjar/core",
+    "test:local": "npm run test:local -w @tipjar/core",
+    "verify:assets": "npm run verify:assets -w @tipjar/core",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev": "npm run dev -w @tipjar/web",
+    "build": "npm run build -w @tipjar/web"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

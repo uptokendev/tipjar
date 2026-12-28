@@ -1,23 +1,54 @@
 import { type Jar } from "@tipjar/core";
-import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, type ReactNode } from "react";
+import { getJar } from "./api";
+import { JarEditor } from "./components/JarEditor";
 import { NETWORK, REPO_URL } from "./config";
-import { JARS, previewJar } from "./jars";
+import { previewJar } from "./jars";
 import { Home } from "./pages/Home";
 import { JarPage } from "./pages/JarPage";
 
-function route(): { kind: "home" } | { kind: "jar"; jar: Jar } | { kind: "missing"; reason: string } {
+type Route =
+  | { kind: "home" }
+  | { kind: "new" }
+  | { kind: "preview"; jar: Jar }
+  | { kind: "jar"; slug: string }
+  | { kind: "edit"; slug: string }
+  | { kind: "missing"; reason: string };
+
+function route(): Route {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { kind: "home" };
+  if (path === "/new") return { kind: "new" };
   if (path === "/preview") {
     try {
-      return { kind: "jar", jar: previewJar(new URLSearchParams(window.location.search)) };
+      return { kind: "preview", jar: previewJar(new URLSearchParams(window.location.search)) };
     } catch (e) {
       return { kind: "missing", reason: (e as Error).message };
     }
   }
-  const slug = decodeURIComponent(path.slice(1)).toLowerCase();
-  const jar = JARS.get(slug);
-  return jar ? { kind: "jar", jar } : { kind: "missing", reason: `There is no jar called "${slug}".` };
+  const parts = path.slice(1).split("/").map((p) => decodeURIComponent(p).toLowerCase());
+  if (parts.length === 1) return { kind: "jar", slug: parts[0]! };
+  if (parts.length === 2 && parts[1] === "edit") return { kind: "edit", slug: parts[0]! };
+  return { kind: "missing", reason: "This page does not exist." };
+}
+
+function Missing({ reason }: { reason: string }) {
+  return (
+    <div className="card">
+      <h1>Jar not found</h1>
+      <p className="muted">{reason}</p>
+      <a href="/">Back to the start</a>
+    </div>
+  );
+}
+
+function LoadJar({ slug, children }: { slug: string; children: (jar: NonNullable<Awaited<ReturnType<typeof getJar>>>) => ReactNode }) {
+  const q = useQuery({ queryKey: ["jar", slug], queryFn: () => getJar(slug), retry: 1 });
+  if (q.isLoading) return <div className="card muted">Loading…</div>;
+  if (q.error) return <div className="card hint error">{(q.error as Error).message}</div>;
+  if (!q.data) return <Missing reason={`There is no jar called "${slug}".`} />;
+  return <>{children(q.data)}</>;
 }
 
 export function App() {
@@ -27,14 +58,11 @@ export function App() {
       {NETWORK === "testnet" && <div className="testnet-bar">Testnet. Tips here use test coins with no value.</div>}
       <main className="main">
         {r.kind === "home" && <Home />}
-        {r.kind === "jar" && <JarPage jar={r.jar} />}
-        {r.kind === "missing" && (
-          <div className="card">
-            <h1>Jar not found</h1>
-            <p className="muted">{r.reason}</p>
-            <a href="/">Back to the start</a>
-          </div>
-        )}
+        {r.kind === "new" && <JarEditor mode="create" />}
+        {r.kind === "preview" && <JarPage jar={r.jar} />}
+        {r.kind === "jar" && <LoadJar slug={r.slug}>{(jar) => <JarPage jar={jar} walletsChangedAt={jar.walletsChangedAt} />}</LoadJar>}
+        {r.kind === "edit" && <LoadJar slug={r.slug}>{(jar) => <JarEditor mode="edit" jar={jar} />}</LoadJar>}
+        {r.kind === "missing" && <Missing reason={r.reason} />}
       </main>
       <footer className="footer">
         <span>Tips go straight from your wallet to the project's wallet. This site never holds funds.</span>

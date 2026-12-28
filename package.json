@@ -7,12 +7,13 @@
     "apps/*"
   ],
   "scripts": {
-    "test": "npm run test -w @tipjar/core",
-    "test:local": "npm run test:local -w @tipjar/core",
+    "test": "npm run test -w @tipjar/core && npm run test -w @tipjar/api",
+    "test:local": "npm run test:local -w @tipjar/core && npm run test:local -w @tipjar/api",
     "verify:assets": "npm run verify:assets -w @tipjar/core",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "dev": "npm run dev -w @tipjar/web",
-    "build": "npm run build -w @tipjar/web"
+    "build": "npm run build -w @tipjar/web",
+    "dev:api": "npm run dev:lite -w @tipjar/api"
   },
   "engines": {
     "node": ">=20"

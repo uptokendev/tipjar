@@ -12,6 +12,16 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: tipjar
+          POSTGRES_PASSWORD: tipjar
+          POSTGRES_DB: tipjar_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tipjar" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,6 +31,10 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: API tests on a real Postgres
+        run: npm run test:pg -w @tipjar/api
+        env:
+          TEST_DATABASE_URL: postgres://tipjar:tipjar@localhost:5432/tipjar_test
       - run: npm run build
 
   local-chains:

@@ -1,7 +1,7 @@
 import { CHAIN_KEYS, networkInfo } from "@tipjar/core";
 import { useState } from "react";
 import { NETWORK } from "../config";
-import { JARS, PREVIEW_ENABLED } from "../jars";
+import { PREVIEW_ENABLED } from "../jars";
 
 export function Home() {
   const [evm, setEvm] = useState("");
@@ -29,19 +29,6 @@ export function Home() {
         </p>
       </div>
 
-      {JARS.size > 0 && (
-        <div className="card">
-          <h2>Jars</h2>
-          <ul className="jar-list">
-            {[...JARS.values()].map((j) => (
-              <li key={j.slug}>
-                <a href={`/${j.slug}`}>{j.name}</a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       {PREVIEW_ENABLED && (
         <div className="card">
           <h2>Try it on testnet</h2>
@@ -67,9 +54,12 @@ export function Home() {
       <div className="card">
         <h2>Add your project</h2>
         <p className="muted">
-          Creating a jar from this page, with a wallet signature to prove the wallet is yours, comes next. For now jars are files in the repo's{" "}
-          <code>apps/web/jars</code> folder.
+          Pick a name, add the wallets that receive tips, and sign once with each wallet to prove it is yours. Signing is free.
+          You get a link like <code>{window.location.host}/your-project</code>.
         </p>
+        <a className="button primary" href="/new">
+          Create a tip jar
+        </a>
       </div>
     </>
   );

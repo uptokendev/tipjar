@@ -6,3 +6,4 @@ dist/
 *.log
 .test-ledger/
 .vite/
+.pglite/

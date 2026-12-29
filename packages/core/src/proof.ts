@@ -28,7 +28,7 @@ export interface ProofChallenge {
   action: ProofAction;
   slug: string;
   nonce: string;
-  /** Site origin, e.g. https://tip.memewar.zone */
+  /** Site origin, e.g. https://buymeabeer.xyz */
   origin: string;
   /** EVM chain id shown in the message (any of ours; signatures are checked per chain anyway). */
   evmChainId?: number;

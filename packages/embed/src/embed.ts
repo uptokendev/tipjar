@@ -1,7 +1,7 @@
 /**
  * "Buy me a beer" button for any website.
  *
- *   <script src="https://beer.memewar.zone/embed.js" data-jar="my-project" async></script>
+ *   <script src="https://buymeabeer.xyz/embed.js" data-jar="my-project" async></script>
  *
  * Optional:
  *   data-label="Buy us a beer"   the text, up to 40 characters

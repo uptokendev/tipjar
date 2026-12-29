@@ -217,7 +217,7 @@ export function JarEditor(props: Props) {
                 ? `Anyone can buy ${created.name} a beer from $1, or buy your token and burn it.`
                 : created.burn.tipsOff
                   ? "Anyone can buy your token and burn it."
-                  : "Anyone can buy your token and burn it. Plain beers open once the owner is verified."}
+                  : "Anyone can buy your token and burn it. Plain beers open once the coin's launchpad confirms the owner."}
           </p>
           <a className="button primary" href={`/${created.slug}`}>
             Open the jar
@@ -438,9 +438,9 @@ export function JarEditor(props: Props) {
               <input type="checkbox" checked={tipsOff} onChange={(e) => setTipsOff(e.target.checked)} /> Only Buy & burn: switch plain beers off
             </label>
             <div className="hint">
-              Plain beers stay closed until the owner is verified for this token: your tipjar.json lists it, or the coin's launchpad
-              confirms the owner. Until then people can only buy and burn it, and see "This project has not proven it owns this
-              token". The Verify card gives the file with the token in it.
+              Plain beers stay closed until the coin's launchpad confirms that a wallet on this jar owns this token. Until then people
+              can only buy and burn it. They see "This project has not proven it owns this token" unless the launchpad confirms it or
+              your tipjar.json lists it. The Verify card gives the file with the token in it.
             </div>
           </>
         )}

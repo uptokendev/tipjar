@@ -1,4 +1,4 @@
-import type { EvmChainKey, Jar, ProofAction, ProofKind } from "@tipjar/core";
+import { CHAINS, type ChainKey, type EvmChainKey, type Jar, type ProofAction, type ProofKind } from "@tipjar/core";
 import type { Queryable } from "./db.js";
 
 export interface JarRow {
@@ -69,11 +69,20 @@ export async function getJarById(q: Queryable, id: string): Promise<JarRow | nul
   return rows[0] ?? null;
 }
 
-/** Jars whose Buy & burn token is this one, newest first. `token` as parseJarBurn returns it. */
-export async function jarsByBurnToken(q: Queryable, chain: string, token: string, limit = 20): Promise<JarRow[]> {
+/**
+ * Jars whose Buy & burn token is this one: first those holding one of `owners` as their wallet
+ * on the token's chain, then the rest, each newest first. `token` as parseJarBurn returns it.
+ * So newer jars naming the coin cannot push its owner's jar off the list.
+ */
+export async function jarsByBurnToken(q: Queryable, chain: ChainKey, token: string, owners: string[] = [], limit = 20): Promise<JarRow[]> {
+  const evm = CHAINS[chain].kind === "evm";
+  const owned = evm
+    ? "(evm_address is not null and $1 = any(evm_chains) and lower(evm_address) = any($3::text[]))"
+    : "(solana_address is not null and solana_address = any($3::text[]))";
   const { rows } = await q.query<JarRow>(
-    "select * from jars where burn ->> 'chain' = $1 and burn ->> 'token' = $2 order by created_at desc, id desc limit $3",
-    [chain, token, limit],
+    `select * from jars where burn ->> 'chain' = $1 and burn ->> 'token' = $2
+     order by ${owned} desc, created_at desc, id desc limit $4`,
+    [chain, token, evm ? owners.map((a) => a.toLowerCase()) : owners, limit],
   );
   return rows;
 }

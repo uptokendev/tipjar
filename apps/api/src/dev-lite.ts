@@ -23,18 +23,6 @@ const config = loadConfig();
 const db = openPglite(process.env.PGLITE_DIR || undefined);
 await migrate(db);
 const tokens = createTokenInfo({ network: config.network, overrides: config.rpcOverrides });
-const tips = createTipService({
-  db,
-  burnValue: createBurnValue({ network: config.network }),
-  tokenMeta: async (chain, token) => {
-    const t = await tokens.info(chain, token);
-    return { decimals: t.decimals, symbol: t.symbol };
-  },
-  checker: rpcTipChecker(config.network, config.rpcOverrides),
-  prices: chainlinkPrices(config.priceRpc),
-  network: config.network,
-  now: () => new Date(),
-});
 // DEV_JARFILES=./files.json ({ "<file url>": "<file text>" }) stands in for websites in local tests.
 // Read on every check, so a test can put a file up after the jar exists.
 const devFilesPath = process.env.DEV_JARFILES;
@@ -46,6 +34,19 @@ const fetchFile = devFilesPath
   : (url: string) => safeFetch(url);
 const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl }) : undefined;
 const verifications = createVerificationService({ db, fetchFile, now: () => new Date(), ownerRegistry });
+const tips = createTipService({
+  db,
+  tipGate: (jarId) => verifications.tipGate(jarId),
+  burnValue: createBurnValue({ network: config.network }),
+  tokenMeta: async (chain, token) => {
+    const t = await tokens.info(chain, token);
+    return { decimals: t.decimals, symbol: t.symbol };
+  },
+  checker: rpcTipChecker(config.network, config.rpcOverrides),
+  prices: chainlinkPrices(config.priceRpc),
+  network: config.network,
+  now: () => new Date(),
+});
 const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
 const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
 // WEB_DIST: serve the built web app too, as the real server does.

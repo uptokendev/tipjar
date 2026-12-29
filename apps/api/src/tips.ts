@@ -60,6 +60,11 @@ export const backoffMs = (checks: number) => Math.min(10_000 * 2 ** Math.min(che
 
 export class TipBusyError extends Error {}
 
+export const UNPROVEN_TIP_REASON = "This jar takes Buy & burn only until its owner is verified for its coin";
+
+/** May a jar with a coin take a plain tip? "unknown": the owner registry could not be asked. */
+export type TipGate = "yes" | "no" | "unknown";
+
 export interface TipChecker {
   check(chain: ChainKey, hash: string, recipient: string): Promise<TipCheck>;
   /** Buy & burn: did this transaction buy `token` with one of our coins and burn it, tagged for the jar `slug`? */
@@ -155,6 +160,8 @@ export interface TipRow {
   burned: string | null;
   burn_decimals: number | null;
   burn_symbol: string | null;
+  /** The owner registry could not be asked when this tip was claimed: ask again before counting it. */
+  owner_unchecked: boolean;
 }
 
 export interface PublicTip {
@@ -224,8 +231,9 @@ export const BURN_WORTH_MIN_PERCENT = 70n;
 /** Decimals and symbol of a Buy & burn token, for the list. Best effort: null when unknown. */
 export type TokenMeta = (chain: ChainKey, token: string) => Promise<{ decimals: number | null; symbol: string | null }>;
 
-export function createTipService(deps: { db: Db; checker: TipChecker; prices: PriceSource; network: Network; now: () => Date; tokenMeta?: TokenMeta; burnValue: BurnValue }) {
+export function createTipService(deps: { db: Db; checker: TipChecker; prices: PriceSource; network: Network; now: () => Date; tokenMeta?: TokenMeta; burnValue: BurnValue; tipGate?: (jarId: string) => Promise<TipGate> }) {
   const { db, checker, prices, network, now } = deps;
+  const tipGate = deps.tipGate ?? (async (): Promise<TipGate> => "unknown");
   const tokenMeta: TokenMeta = deps.tokenMeta ?? (async () => ({ decimals: null, symbol: null }));
   const age = (row: TipRow) => now().getTime() - new Date(row.pending_since).getTime();
   const reload = async (row: TipRow): Promise<TipRow> => (await db.query<TipRow>("select * from tips where id = $1", [row.id])).rows[0]!;
@@ -262,6 +270,13 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
   async function process(row: TipRow): Promise<TipRow> {
     if (row.status !== "pending") return row;
     if (row.checked_at && now().getTime() - new Date(row.checked_at).getTime() < RECHECK_MIN_MS) return row;
+
+    if (row.owner_unchecked) {
+      const gate = await tipGate(row.jar_id).catch((): TipGate => "unknown");
+      if (gate === "no") return reject(row, UNPROVEN_TIP_REASON, true);
+      if (gate === "unknown") return later(row, "Could not check the coin's owner right now", false);
+      await db.query("update tips set owner_unchecked = false where id = $1", [row.id]);
+    }
 
     let check: TipCheck | BurnCheck;
     try {
@@ -341,21 +356,23 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
      * are dropped: a copycat can at worst blank a message, never put words on someone
      * else's tip. A claim that expired unseen is reopened.
      *
-     * `refuse`: the jar does not take this tip now. A new claim is stored as rejected with
-     * that reason and never read from chain; a later claim can reopen it. A claim already
+     * `gate` (plain tips on a jar with a coin). "no": the jar does not take this tip now; a
+     * new claim is stored as rejected and never read from chain, and a later claim can reopen
+     * it. "unknown": the claim stays pending until the registry answers. A claim already
      * pending or confirmed is left as it is.
      */
-    async claim(args: { jarId: string; chain: ChainKey; hash: string; recipient: string; kind?: "tip" | "burn"; name?: string; message?: string; refuse?: string }): Promise<TipRow> {
+    async claim(args: { jarId: string; chain: ChainKey; hash: string; recipient: string; kind?: "tip" | "burn"; name?: string; message?: string; gate?: TipGate }): Promise<TipRow> {
       const t = now();
       let row = await find(db, args.jarId, args.chain, args.hash);
-      if (!row && args.refuse) {
-        const { rows: counts } = await db.query<{ refused: string }>("select count(*) as refused from tips where jar_id = $1 and status = 'rejected' and reason = $2", [args.jarId, args.refuse]);
+      const gate = args.gate ?? "yes";
+      if (!row && gate === "no") {
+        const { rows: counts } = await db.query<{ refused: string }>("select count(*) as refused from tips where jar_id = $1 and status = 'rejected' and reason = $2", [args.jarId, UNPROVEN_TIP_REASON]);
         if (Number(counts[0]!.refused) >= MAX_PENDING_PER_JAR) throw new TipBusyError("Too many tips were refused on this jar. Try again later.");
         const inserted = await db.query<TipRow>(
           `insert into tips (jar_id, chain, tx_hash, status, reason, retryable, to_address, name, message, received_at, pending_since, checked_at, kind)
            values ($1, $2, $3, 'rejected', $4, true, $5, $6, $7, $8, $8, $8, $9)
            on conflict (jar_id, chain, tx_hash) do nothing returning *`,
-          [args.jarId, args.chain, args.hash, args.refuse, args.recipient, args.name ?? null, args.message ?? null, t, args.kind ?? "tip"],
+          [args.jarId, args.chain, args.hash, UNPROVEN_TIP_REASON, args.recipient, args.name ?? null, args.message ?? null, t, args.kind ?? "tip"],
         );
         if (inserted.rows[0]) return inserted.rows[0];
         row = (await find(db, args.jarId, args.chain, args.hash))!;
@@ -369,23 +386,23 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
           throw new TipBusyError("Too many tips are waiting to be checked. Try again in a few minutes.");
         }
         const inserted = await db.query<TipRow>(
-          `insert into tips (jar_id, chain, tx_hash, status, to_address, name, message, received_at, pending_since, next_check_at, kind)
-           values ($1, $2, $3, 'pending', $4, $5, $6, $7, $7, $7, $8)
+          `insert into tips (jar_id, chain, tx_hash, status, to_address, name, message, received_at, pending_since, next_check_at, kind, owner_unchecked)
+           values ($1, $2, $3, 'pending', $4, $5, $6, $7, $7, $7, $8, $9)
            on conflict (jar_id, chain, tx_hash) do nothing returning *`,
-          [args.jarId, args.chain, args.hash, args.recipient, args.name ?? null, args.message ?? null, t, args.kind ?? "tip"],
+          [args.jarId, args.chain, args.hash, args.recipient, args.name ?? null, args.message ?? null, t, args.kind ?? "tip", gate === "unknown"],
         );
         if (inserted.rows[0]) return process(inserted.rows[0]);
         row = (await find(db, args.jarId, args.chain, args.hash))!;
       }
 
       if (row.status === "rejected" && row.retryable) {
-        if (args.refuse) {
-          const { rows } = await db.query<TipRow>("update tips set reason = $2 where id = $1 and status = 'rejected' returning *", [row.id, args.refuse]);
+        if (gate === "no") {
+          const { rows } = await db.query<TipRow>("update tips set reason = $2 where id = $1 and status = 'rejected' returning *", [row.id, UNPROVEN_TIP_REASON]);
           return rows[0] ?? (await reload(row));
         }
         const { rows } = await db.query<TipRow>(
-          "update tips set status = 'pending', retryable = false, reason = null, check_count = 0, checked_at = null, pending_since = $2, next_check_at = $2 where id = $1 and status = 'rejected' returning *",
-          [row.id, t],
+          "update tips set status = 'pending', retryable = false, reason = null, check_count = 0, checked_at = null, pending_since = $2, next_check_at = $2, owner_unchecked = $3 where id = $1 and status = 'rejected' returning *",
+          [row.id, t, gate === "unknown"],
         );
         row = rows[0] ?? (await reload(row));
       }

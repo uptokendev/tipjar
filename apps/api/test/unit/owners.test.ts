@@ -1,8 +1,8 @@
 import { jarFileFor, nativeAsset } from "@tipjar/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
-import { createOwnerRegistry, OWNER_FAILED_TTL_MS, OWNER_MAX_BYTES, OWNER_TTL_MS, type OwnerRegistry, type TokenOwner } from "../../src/owners.js";
-import { MAX_PENDING_PER_JAR } from "../../src/tips.js";
+import { createOwnerRegistry, OWNER_FAILED_TTL_MS, OWNER_MAX_BYTES, OWNER_STALE_MS, OWNER_TTL_MS, type OwnerRegistry, type TokenOwner } from "../../src/owners.js";
+import { FAILING_TTL_MS, MAX_PENDING_PER_JAR } from "../../src/tips.js";
 import { evmSigner, jarBody, ORIGIN, setup, solanaSigner } from "../helpers.js";
 
 const TOKEN = "0x532f27101965dd16442E59d40670FaF5eBB142E4";
@@ -22,13 +22,14 @@ afterEach(async () => {
 function fakeRegistry() {
   const known = new Map<string, TokenOwner[]>();
   const asked: string[] = [];
+  const state = { down: false };
   const registry: OwnerRegistry = {
     async owners(chain, token) {
       asked.push(`${chain}:${token}`);
-      return known.get(`${chain}:${token}`) ?? [];
+      return state.down ? { owners: [], failed: true } : { owners: known.get(`${chain}:${token}`) ?? [], failed: false };
     },
   };
-  return { registry, known, asked };
+  return { registry, known, asked, state };
 }
 
 const owns = (address: string): TokenOwner[] => [{ address, source: "launch" }];
@@ -92,13 +93,19 @@ describe("owner proof from the registry", () => {
     expect(await get("acme")).toMatchObject({ burnProof: "registry", tipsAllowed: true });
   });
 
-  it("the tipjar.json rule still proves the token without the registry", async () => {
-    s = await setup();
-    const { jar } = await makeJar("acme", { chain: "base", token: TOKEN });
+  it("a tipjar.json proves the token but does not open beers", async () => {
+    const r = fakeRegistry();
+    s = await setup({ ownerRegistry: r.registry });
+    const { jar, wallet } = await makeJar("acme", { chain: "base", token: TOKEN });
     s.web.set("https://example.org/.well-known/tipjar.json", jarFileFor(jar as never));
     s.clock.advance(31_000);
     await s.call("POST", "/api/jars/acme/verification");
-    expect(await get("acme")).toMatchObject({ burnProven: true, burnProof: "file", tipsAllowed: true });
+    expect(await get("acme")).toMatchObject({ burnProven: true, burnProof: "file", tipsAllowed: false });
+    s.chainTx.set(`base:${HASH(1)}`, confirmed());
+    expect((await plain("acme", HASH(1))).body).toMatchObject({ status: "rejected", reason: REFUSED });
+    // With the registry too, the registry is the proof that counts.
+    r.known.set(`base:${TOKEN}`, owns(wallet.address));
+    expect(await get("acme")).toMatchObject({ burnProven: true, burnProof: "registry", tipsAllowed: true });
   });
 
   it("a jar that switched plain tips off stays off when proven", async () => {
@@ -148,8 +155,57 @@ describe("plain tips on a jar with a coin", () => {
     s = await setup();
     await makeJar("acme", { chain: "base", token: TOKEN });
     const id = (await s.db.query<{ id: string }>("select id from jars")).rows[0]!.id;
-    for (let i = 0; i < MAX_PENDING_PER_JAR; i++) await s.tips.claim({ jarId: id, chain: "base", hash: HASH(i + 10), recipient: OTHER, refuse: REFUSED });
+    for (let i = 0; i < MAX_PENDING_PER_JAR; i++) await s.tips.claim({ jarId: id, chain: "base", hash: HASH(i + 10), recipient: OTHER, gate: "no" });
     expect((await plain("acme", HASH(1))).status).toBe(503);
+  });
+
+  it("stays pending while the registry cannot be asked, and counts once it names the owner", async () => {
+    const r = fakeRegistry();
+    s = await setup({ ownerRegistry: r.registry });
+    const { wallet } = await makeJar("acme", { chain: "base", token: TOKEN });
+    s.chainTx.set(`base:${HASH(1)}`, confirmed());
+    r.state.down = true;
+
+    expect((await plain("acme", HASH(1))).body.status).toBe("pending");
+    s.clock.advance(60_000);
+    await s.tips.recheckPending();
+    expect((await plain("acme", HASH(1))).body.status).toBe("pending");
+    expect(s.checks).toEqual([]); // not read from chain before the owner is known
+
+    r.state.down = false;
+    r.known.set(`base:${TOKEN}`, owns(wallet.address));
+    s.clock.advance(10 * 60_000);
+    await s.tips.recheckPending();
+    expect((await s.call("GET", `/api/jars/acme/tips/base/${HASH(1)}`)).body.status).toBe("confirmed");
+  });
+
+  it("is rejected once the registry answers without the jar's wallet", async () => {
+    const r = fakeRegistry();
+    s = await setup({ ownerRegistry: r.registry });
+    await makeJar("acme", { chain: "base", token: TOKEN });
+    s.chainTx.set(`base:${HASH(1)}`, confirmed());
+    r.state.down = true;
+    expect((await plain("acme", HASH(1))).body.status).toBe("pending");
+    r.state.down = false;
+    s.clock.advance(60_000);
+    await s.tips.recheckPending();
+    expect((await s.call("GET", `/api/jars/acme/tips/base/${HASH(1)}`)).body).toMatchObject({ status: "rejected", reason: REFUSED });
+    expect(s.checks).toEqual([]);
+  });
+
+  it("after a day of outage the claim ends, and can be sent again", async () => {
+    const r = fakeRegistry();
+    s = await setup({ ownerRegistry: r.registry });
+    const { wallet } = await makeJar("acme", { chain: "base", token: TOKEN });
+    r.state.down = true;
+    await plain("acme", HASH(1));
+    s.clock.advance(FAILING_TTL_MS + 1);
+    await s.tips.recheckPending();
+    expect((await s.call("GET", `/api/jars/acme/tips/base/${HASH(1)}`)).body.status).toBe("rejected");
+    r.state.down = false;
+    r.known.set(`base:${TOKEN}`, owns(wallet.address));
+    s.chainTx.set(`base:${HASH(1)}`, confirmed());
+    expect((await plain("acme", HASH(1))).body.status).toBe("confirmed");
   });
 
   it("Buy & burn claims are not affected", async () => {
@@ -162,7 +218,7 @@ describe("plain tips on a jar with a coin", () => {
 });
 
 describe("jars by token", () => {
-  it("lists the jars of one coin, newest first, with their proof", async () => {
+  it("lists the jars of one coin, the owner's first, with their proof", async () => {
     const r = fakeRegistry();
     s = await setup({ ownerRegistry: r.registry });
     const { wallet } = await makeJar("first", { chain: "base", token: TOKEN });
@@ -176,10 +232,28 @@ describe("jars by token", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("public, max-age=0, s-maxage=30");
     const { jars } = (await res.json()) as { jars: Record<string, unknown>[] };
-    expect(jars.map((j) => j.slug)).toEqual(["second", "first"]);
-    expect(jars[0]).toMatchObject({ burnProven: false, burnProof: null, tipsAllowed: false, verified: [] });
-    expect(jars[1]).toMatchObject({ burnProven: true, burnProof: "registry", tipsAllowed: true });
+    expect(jars.map((j) => j.slug)).toEqual(["first", "second"]); // the owner's first, though it is older
+    expect(jars[0]).toMatchObject({ burnProven: true, burnProof: "registry", tipsAllowed: true });
+    expect(jars[1]).toMatchObject({ burnProven: false, burnProof: null, tipsAllowed: false, verified: [] });
     expect((await s.call("GET", `/api/jars?token=bnb:${TOKEN}`)).body).toEqual({ jars: [] });
+  });
+
+  it("the owner's jar stays on the list however many newer ones name the coin, with one lookup", async () => {
+    const r = fakeRegistry();
+    s = await setup({ ownerRegistry: r.registry });
+    const { wallet } = await makeJar("owner", { chain: "base", token: TOKEN });
+    await s.db.query(
+      `insert into jars (slug, name, evm_address, evm_chains, burn, created_at, updated_at)
+       select 'jar-' || n, 'x', $1, '{base}', $2::jsonb, $3::timestamptz + n * interval '1 second', $3 from generate_series(1, 25) n`,
+      [OTHER, JSON.stringify({ chain: "base", token: TOKEN }), s.clock.now()],
+    );
+    r.known.set(`base:${TOKEN}`, owns(wallet.address.toLowerCase()));
+    r.asked.length = 0;
+    const { jars } = (await s.call("GET", `/api/jars?token=base:${TOKEN}`)).body;
+    expect(jars).toHaveLength(20);
+    expect(jars.slice(0, 3).map((j: { slug: string }) => j.slug)).toEqual(["owner", "jar-25", "jar-24"]);
+    expect(jars[0].tipsAllowed).toBe(true);
+    expect(r.asked).toEqual([`base:${TOKEN}`]);
   });
 
   it("returns at most 20", async () => {
@@ -229,6 +303,7 @@ describe("asking the registry", () => {
   const OWNER = OTHER;
   const answer = (body: unknown, status = 200) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
   const good = { owners: [{ address: OWNER, source: "claim" }] };
+  const failed = { owners: [], failed: true };
 
   function registry(respond: (url: string, init: RequestInit) => Response | Promise<Response>, timeoutMs?: number) {
     const calls: string[] = [];
@@ -248,7 +323,7 @@ describe("asking the registry", () => {
   it("sends chain and token, and keeps a good answer for 5 minutes", async () => {
     const { r, calls, advance } = registry(() => answer(good));
     const both = await Promise.all([r.owners("base", TOKEN), r.owners("base", TOKEN)]);
-    expect(both[0]).toEqual(good.owners);
+    expect(both[0]).toEqual({ owners: good.owners, failed: false });
     expect(calls).toEqual([`https://launchpad.example/api/beer/owners?chain=base&token=${TOKEN}`]);
     advance(OWNER_TTL_MS - 1);
     await r.owners("base", TOKEN);
@@ -264,12 +339,26 @@ describe("asking the registry", () => {
       if (!up) throw new Error("down");
       return answer(good);
     });
-    expect(await r.owners("base", TOKEN)).toEqual([]);
+    expect(await r.owners("base", TOKEN)).toEqual(failed);
     up = true;
-    expect(await r.owners("base", TOKEN)).toEqual([]);
+    expect(await r.owners("base", TOKEN)).toEqual(failed);
     expect(calls).toHaveLength(1);
     advance(OWNER_FAILED_TTL_MS);
-    expect(await r.owners("base", TOKEN)).toEqual(good.owners);
+    expect(await r.owners("base", TOKEN)).toEqual({ owners: good.owners, failed: false });
+  });
+
+  it("uses the last good answer for an hour while the registry fails", async () => {
+    let up = true;
+    const { r, calls, advance } = registry(() => (up ? answer(good) : answer("", 502)));
+    await r.owners("base", TOKEN);
+    up = false;
+    advance(OWNER_TTL_MS);
+    expect(await r.owners("base", TOKEN)).toEqual({ owners: good.owners, failed: true });
+    advance(OWNER_STALE_MS - OWNER_TTL_MS);
+    expect(await r.owners("base", TOKEN)).toEqual({ owners: good.owners, failed: true });
+    advance(OWNER_FAILED_TTL_MS);
+    expect(await r.owners("base", TOKEN)).toEqual(failed);
+    expect(calls).toHaveLength(4);
   });
 
   it.each([
@@ -282,12 +371,12 @@ describe("asking the registry", () => {
     ["one bad entry among good ones", () => answer({ owners: [...good.owners, null] })],
     ["too large", () => answer(JSON.stringify(good) + " ".repeat(OWNER_MAX_BYTES))],
   ])("refuses %s", async (_name, respond) => {
-    expect(await registry(respond).r.owners("base", TOKEN)).toEqual([]);
+    expect(await registry(respond).r.owners("base", TOKEN)).toEqual(failed);
   });
 
   it("gives up after the timeout", async () => {
     const { r } = registry((_url, init) => new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason))), 20);
-    expect(await r.owners("base", TOKEN)).toEqual([]);
+    expect(await r.owners("base", TOKEN)).toEqual(failed);
   });
 
   it("needs https on mainnet", () => {

@@ -22,8 +22,8 @@
  * Money never passes through here. The worst a bug could do is point a jar at the
  * wrong wallet, so every rule below is about who may set a receiving address.
  *
- * A jar that names a Buy & burn token takes plain beers only once its owner is verified for
- * that token; until then it is Buy & burn only.
+ * A jar that names a Buy & burn token takes plain beers only once the owner registry names one
+ * of its wallets as the token's owner; until then it is Buy & burn only.
  */
 
 import { randomBytes } from "node:crypto";
@@ -82,8 +82,9 @@ import {
   type ChallengeRow,
   type JarRow,
 } from "./store.js";
-import { TipBusyError, type TipService, type TipState } from "./tips.js";
+import { TipBusyError, type TipGate, type TipService, type TipState } from "./tips.js";
 import type { TokenInfoService } from "./tokens.js";
+import type { OwnerAnswer } from "./owners.js";
 import type { VerificationService } from "./verifications.js";
 
 export class ApiError extends Error {
@@ -118,8 +119,6 @@ interface VerifiedProof {
   method: "eoa" | "erc1271" | "ed25519";
   verifiedChains: EvmChainKey[];
 }
-
-export const UNPROVEN_TIP_REASON = "This jar takes Buy & burn only until its owner is verified for its coin";
 
 const walletKey = (kind: ProofKind, address: string) => `${kind}:${address}`;
 
@@ -220,11 +219,12 @@ export function createApp(deps: AppDeps) {
   app.get("/api/health", (c) => c.json({ ok: true, network: config.network }));
 
   /** A jar as the site and other services read it. Computed on every read, so a new proof shows by itself. */
-  async function publicJar(row: JarRow) {
-    const [verified, burnProof] = await Promise.all([verifications.publicFor(row), verifications.burnProof(row)]);
+  async function publicJar(row: JarRow, answer?: OwnerAnswer) {
+    const [verified, burnProof] = await Promise.all([verifications.publicFor(row), verifications.burnProof(row, answer)]);
     const jar = rowToJar(row);
-    // No networks: the jar switched plain tips off itself. With a token: only once proven.
-    const tipsAllowed = jarChains(jar).length > 0 && (!jar.burn || burnProof !== null);
+    // No networks: the jar switched plain tips off itself. With a token: only for its owner,
+    // as the registry knows it. A tipjar.json on the jar's own site does not prove that.
+    const tipsAllowed = jarChains(jar).length > 0 && (!jar.burn || burnProof === "registry");
     return { ...rowToPublicJar(row), verified, burnProven: burnProof !== null, burnProof, tipsAllowed };
   }
 
@@ -235,9 +235,15 @@ export function createApp(deps: AppDeps) {
     if (at < 0) throw new ApiError(400, "token must be <network>:<address>");
     // Validated and normalised like a jar's Buy & burn token.
     const burn = parseJarBurn({ chain: value.slice(0, at), token: value.slice(at + 1) })!;
-    const rows = await jarsByBurnToken(db, burn.chain, burn.token);
+    let rows = await jarsByBurnToken(db, burn.chain, burn.token);
+    let answer: OwnerAnswer | undefined;
+    if (rows.length) {
+      // One registry lookup for the request: every row has the same token.
+      answer = await verifications.owners(burn.chain, burn.token);
+      if (answer.owners.length) rows = await jarsByBurnToken(db, burn.chain, burn.token, answer.owners.map((o) => o.address));
+    }
     c.header("cache-control", "public, max-age=0, s-maxage=30");
-    return c.json({ jars: await Promise.all(rows.map(publicJar)) });
+    return c.json({ jars: await Promise.all(rows.map((r) => publicJar(r, answer))) });
   });
 
   app.get("/api/jars/:slug", async (c) => {
@@ -528,8 +534,8 @@ export function createApp(deps: AppDeps) {
     const message = cleanTipText(body.message, "message");
     const recipient = kind === "burn" ? jar.burn!.token : jarRecipient(jar, chain as ChainKey)!;
     // A jar with a coin takes beers only once its owner is verified for it. Burns are not affected.
-    const refuse = kind === "tip" && jar.burn && !(await verifications.burnProof(row)) ? UNPROVEN_TIP_REASON : undefined;
-    const tip = await tips.claim({ jarId: row.id, chain: chain as ChainKey, hash, recipient, kind, name, message, refuse });
+    const gate: TipGate = kind === "tip" && jar.burn ? await verifications.tipGate(row.id) : "yes";
+    const tip = await tips.claim({ jarId: row.id, chain: chain as ChainKey, hash, recipient, kind, name, message, gate });
     return c.json({ status: tip.status, ...(tip.reason ? { reason: tip.reason } : {}), tip: tips.toPublic(tip) });
   });
 

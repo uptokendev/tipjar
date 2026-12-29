@@ -24,8 +24,11 @@ const applied = await migrate(db);
 if (applied.length) console.log(`migrations applied: ${applied.join(", ")}`);
 
 const tokens = createTokenInfo({ network: config.network, overrides: config.rpcOverrides });
+const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl }) : undefined;
+const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date(), ownerRegistry });
 const tips = createTipService({
   db,
+  tipGate: (jarId) => verifications.tipGate(jarId),
   burnValue: createBurnValue({ network: config.network }),
   tokenMeta: async (chain, token) => {
     const t = await tokens.info(chain, token);
@@ -36,8 +39,6 @@ const tips = createTipService({
   network: config.network,
   now: () => new Date(),
 });
-const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl }) : undefined;
-const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date(), ownerRegistry });
 const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
 const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
 // Claims whose tab was closed before the chain confirmed them.

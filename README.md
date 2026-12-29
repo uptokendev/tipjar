@@ -193,13 +193,14 @@ so the jar only offers Buy & burn.
 - Slippage is 1%. A swap with more than 5% price impact is refused (EVM: the route's dollar value out against in, as KyberSwap reports it; Solana: Jupiter's price impact).
 - On EVM chains (except Robinhood, which GoPlus does not cover yet) a token flagged as a honeypot
   or one that cannot be bought is refused.
-- A jar can name any token with a route. **A jar that names a coin takes beers only when its
-  owner is verified for that coin.** Until then it is Buy & burn only: nothing can be paid to
-  the jar's wallets through the site, a plain tip is not recorded, and the page warns "This
-  project has not proven it owns this token." It opens by itself once proven. The owner is
-  verified when the instance's owner registry (below) names one of the jar's wallets, or when
-  the jar's verified file lists the token. To prove it with the file, add the token to the
-  jar's entry in `tipjar.json`:
+- A jar can name any token with a route. **A jar that names a coin takes beers only when the
+  coin's launchpad confirms that one of the jar's wallets owns it**, through the owner registry
+  below. Until then it is Buy & burn only: nothing can be paid to the jar's wallets through the
+  site and a plain tip is not recorded. It opens by itself once confirmed. An instance without
+  an owner registry keeps every coin jar Buy & burn only.
+- Unless the owner is confirmed or the jar's verified file lists the token, the page warns
+  "This project has not proven it owns this token." To list it in the file, add the token to
+  the jar's entry in `tipjar.json`:
 
 ```json
 { "slug": "my-project", "evm": "0x…", "tokens": [{ "chain": "base", "address": "0x…" }] }
@@ -237,19 +238,21 @@ with `chain` one of `solana`, `ethereum`, `base`, `arbitrum`, `bnb`, `robinhood`
 { "owners": [{ "address": "…", "source": "launch" }] }
 ```
 
-where `source` is `launch` or `claim`. The token counts as proven when an address is the jar's
-own wallet on that chain (Solana: exactly; EVM: ignoring case, and only if the jar lists the
+where `source` is `launch` or `claim`. The wallet counts when an address is the jar's own
+wallet on that chain (Solana: exactly; EVM: ignoring case, and only if the jar lists the
 token's chain). The server waits 5 seconds, reads at most 64 KB, follows no redirects and needs
-`https` on mainnet. An answer is kept for 5 minutes. A failed or malformed one counts as "not
-verified" and is asked again after 30 seconds.
+`https` on mainnet. An answer is kept for 5 minutes. A failed or malformed one is asked again
+after 30 seconds, and the last good answer stands in for up to an hour. A tip claimed while the
+registry cannot be asked stays pending and is checked again; only a good answer without the
+jar's wallet rejects it.
 
 ### For other services
 
 - `GET /api/jars/<name>` includes `burnProven`, `burnProof` (`"file"`, `"registry"` or `null`)
   and `tipsAllowed`.
 - `GET /api/jars?token=<chain>:<address>` returns `{"jars": [...]}`: the jars whose Buy & burn
-  token is that token, newest first, at most 20, each shaped like `GET /api/jars/<name>`. Any
-  wallet owner can make a jar that names any coin, so check `burnProof` and `tipsAllowed`.
+  token is that token, the confirmed owner's first and then newest first, at most 20, each shaped like `GET /api/jars/<name>`. Any
+  wallet owner can make a jar that names any coin, so check for `burnProof: "registry"`.
 
 To call the API from another site's pages, add that origin to `WEB_ORIGINS`.
 

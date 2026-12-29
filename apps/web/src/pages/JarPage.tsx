@@ -68,7 +68,7 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven, tipsAllow
   const changedDaysAgo = walletsChangedAt ? Math.floor((Date.now() - new Date(walletsChangedAt).getTime()) / DAY) : null;
   const links = Object.entries(jar.links ?? {}).filter(([, v]) => v) as [string, string][];
   const chains = jarChains(jar);
-  // The jar offers beers, but its coin's owner is not verified yet: Buy & burn only for now.
+  // The jar offers beers, but its coin's launchpad has not confirmed the owner: Buy & burn only for now.
   const ownerPending = !!jar.burn && !jar.burn.tipsOff && tipsAllowed === false;
   const tabs = !!jar.burn && !jar.burn.tipsOff && !ownerPending;
   const shown = jar.burn && !tabs ? "burn" : mode;
@@ -118,7 +118,7 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven, tipsAllow
         {jar.slug !== "preview" && <Totals jar={jar} />}
         {ownerPending && (
           <p className="muted small">
-            Beers to this jar's wallet open once the owner is verified for {token.data?.symbol ?? "its coin"}. Until then you can buy and burn it.
+            Beers to this jar's wallet open once the coin's launchpad confirms the owner of {token.data?.symbol ?? "its coin"}. Until then you can buy and burn it.
           </p>
         )}
       </div>

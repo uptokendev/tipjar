@@ -15,6 +15,7 @@ export interface JarRow {
   updated_at: Date;
   wallets_changed_at: Date | null;
   version: number;
+  verify_checked_at?: Date | null;
 }
 
 export interface ChallengeRow {
@@ -58,6 +59,11 @@ export function rowToPublicJar(r: JarRow): PublicJar {
 
 export async function getJar(q: Queryable, slug: string, forUpdate = false): Promise<JarRow | null> {
   const { rows } = await q.query<JarRow>(`select * from jars where slug = $1${forUpdate ? " for update" : ""}`, [slug]);
+  return rows[0] ?? null;
+}
+
+export async function getJarById(q: Queryable, id: string): Promise<JarRow | null> {
+  const { rows } = await q.query<JarRow>("select * from jars where id = $1", [id]);
   return rows[0] ?? null;
 }
 

@@ -97,3 +97,10 @@ code { background: var(--bg); padding: 0 0.25rem; border-radius: 4px; }
 .embed .testnet-bar { font-size: 0.75rem; }
 .footer-embed span + span { display: none; }
 .tip-actions { display: flex; gap: 1rem; flex-wrap: wrap; align-items: baseline; }
+
+.verified-row { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+.pill { display: inline-block; border-radius: 999px; padding: 0.15rem 0.6rem; font-size: 0.8rem; font-weight: 600; text-decoration: none; }
+.pill-ok { background: #ecfdf3; color: #067647; border: 1px solid #abefc6; }
+.pill-plain { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+.verify-place { border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem; margin: 0.75rem 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.verify-place .row { display: flex; justify-content: space-between; gap: 0.5rem; align-items: center; }

@@ -10,6 +10,8 @@ import { migrate, pgDb, type Db } from "../src/db.js";
 import type { EvmVerifier } from "../src/proofs.js";
 import { RateLimiter } from "../src/ratelimit.js";
 import { createTipService, type TipChecker } from "../src/tips.js";
+import type { FetchedFile } from "../src/safefetch.js";
+import { createVerificationService, type FileFetcher } from "../src/verifications.js";
 
 export const ORIGIN = "http://localhost:5173";
 
@@ -31,7 +33,7 @@ export function solanaSigner(): Signer {
   };
 }
 
-export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date } = {}) {
+export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher } = {}) {
   // TEST_DATABASE_URL runs the same tests on a real Postgres with the production driver.
   // The schema is wiped first, so point it only at a throwaway database.
   let db: Db;
@@ -71,8 +73,24 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
       },
     },
   });
+  // Fake web: tests put what a URL serves here (a string is a 200, a function can throw or give any status).
+  const web = new Map<string, string | (() => FetchedFile | Promise<FetchedFile>)>();
+  const fetched: string[] = [];
+  const verifications = createVerificationService({
+    db,
+    now: clock.now,
+    fetchFile:
+      opts.fetchFile ??
+      (async (url) => {
+        fetched.push(url);
+        const v = web.get(url);
+        if (v === undefined) return { status: 404, body: "", url };
+        return typeof v === "string" ? { status: 200, body: v, url } : v();
+      }),
+  });
   const app = createApp({
     tips,
+    verifications,
     db,
     config,
     now: clock.now,
@@ -102,7 +120,10 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
     return { nonce: ch.body.nonce as string, signature: await signer.sign(ch.body.message), message: ch.body.message as string };
   }
 
-  return { db, app, call, prove, clock, onChainCalls, tips, chainTx, checks, price, close: () => db.close() };
+  return { db, app, call, prove, clock, onChainCalls, tips, chainTx, checks, price, verifications, web, fetched, close: async () => {
+    await verifications.settled(); // background checks after create/edit
+    await db.close();
+  } };
 }
 
 export function jarBody(slug: string, evm?: string, sol?: string, chains: EvmChainKey[] = ["base", "ethereum"]) {

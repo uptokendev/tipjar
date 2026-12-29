@@ -1,4 +1,5 @@
 import { explorerAddressUrl, jarChains, type Jar } from "@tipjar/core";
+import type { PublicVerification } from "../api";
 import { NETWORK } from "../config";
 import { TipFeed } from "../components/TipFeed";
 import { TipForm } from "../components/TipForm";
@@ -12,7 +13,7 @@ const initials = (name: string) =>
 
 const DAY = 86_400_000;
 
-export function JarPage({ jar, walletsChangedAt }: { jar: Jar; walletsChangedAt?: string | null }) {
+export function JarPage({ jar, walletsChangedAt, verified }: { jar: Jar; walletsChangedAt?: string | null; verified?: PublicVerification[] }) {
   const changedDaysAgo = walletsChangedAt ? Math.floor((Date.now() - new Date(walletsChangedAt).getTime()) / DAY) : null;
   const links = Object.entries(jar.links ?? {}).filter(([, v]) => v) as [string, string][];
   const chains = jarChains(jar);
@@ -32,7 +33,23 @@ export function JarPage({ jar, walletsChangedAt }: { jar: Jar; walletsChangedAt?
               ))}
             </div>
           )}
-          {jar.slug === "preview" && <p className="warn">Preview jar built from a link. Not registered.</p>}
+          {jar.slug === "preview" ? (
+            <p className="warn">Preview jar built from a link. Not registered.</p>
+          ) : (
+            <div className="verified-row">
+              {verified?.length ? (
+                verified.map((v) => (
+                  <a key={v.kind} className="pill pill-ok" href={v.url} target="_blank" rel="noreferrer noopener" title={`${v.label} lists this jar and its wallets in its tipjar.json file`}>
+                    ✓ Verified {v.label}
+                  </a>
+                ))
+              ) : (
+                <span className="pill pill-plain" title="No website or GitHub repo has confirmed this jar yet">
+                  Unverified
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
       {changedDaysAgo !== null && changedDaysAgo < 7 && (
@@ -45,6 +62,9 @@ export function JarPage({ jar, walletsChangedAt }: { jar: Jar; walletsChangedAt?
       {jar.slug !== "preview" && <TipFeed slug={jar.slug} />}
       <div className="card small muted">
         <div>Wallets of this jar:</div>
+        {jar.slug !== "preview" && !verified?.length && (
+          <div>This jar is not linked to a website or GitHub repo yet. If you know the project, check these addresses with them before you tip.</div>
+        )}
         {jar.wallets.solana && (
           <div>
             Solana:{" "}

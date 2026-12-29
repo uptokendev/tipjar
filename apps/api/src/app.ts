@@ -60,6 +60,7 @@ import type { Config } from "./config.js";
 import type { Db, Queryable } from "./db.js";
 import { ProofError, verifyEvmProof, verifySolanaProof, type EvmVerifier } from "./proofs.js";
 import { RateLimiter } from "./ratelimit.js";
+import { createRpcProxy, RpcProxyError, type RpcProxy } from "./rpcproxy.js";
 import {
   getChallenges,
   getJar,
@@ -92,6 +93,8 @@ export interface AppDeps {
   tokens: TokenInfoService;
   now?: () => Date;
   limiter?: RateLimiter;
+  /** RPC for the browser; defaults to the instance's own providers. */
+  rpcProxy?: RpcProxy;
 }
 
 interface ProofInput {
@@ -152,6 +155,7 @@ export function createApp(deps: AppDeps) {
   const { db, config, evmVerifier, tips, verifications, tokens } = deps;
   const now = deps.now ?? (() => new Date());
   const limiter = deps.limiter ?? new RateLimiter();
+  const rpcProxy = deps.rpcProxy ?? createRpcProxy({ network: config.network, overrides: config.rpcOverrides });
   const app = new Hono();
 
   app.use(
@@ -183,6 +187,7 @@ export function createApp(deps: AppDeps) {
 
   app.onError((err, c) => {
     if (err instanceof ApiError) return c.json({ error: err.message }, err.status);
+    if (err instanceof RpcProxyError) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: err.message } }, err.status);
     if (err instanceof TipBusyError) return c.json({ error: err.message }, 503);
     if (
       err instanceof JarError ||
@@ -553,6 +558,14 @@ export function createApp(deps: AppDeps) {
       return tips.setState(q, tip.id, state);
     });
     return c.json({ tip: tips.toPublic(updated) });
+  });
+
+  // The page's chain reads and sends, through the instance's own RPC (keys stay on the server).
+  // Confirming a transaction polls about once a second, so the limit leaves room for a few at once.
+  app.post("/api/rpc/:chain", async (c) => {
+    limit(c, "rpc", 300, 60_000);
+    const body = await c.req.json();
+    return c.json(await rpcProxy.forward(c.req.param("chain"), body));
   });
 
   app.get("/badge/:file", async (c) => {

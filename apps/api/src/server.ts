@@ -7,6 +7,7 @@ import { chainlinkPrices, createTipService, rpcTipChecker } from "./tips.js";
 import { safeFetch } from "./safefetch.js";
 import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
+import { serveWeb } from "./web.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is not set");
@@ -51,6 +52,11 @@ const reverify = setInterval(() => {
     .catch((e) => console.error("verification recheck", e))
     .finally(() => (verifying = false));
 }, 60_000);
+// WEB_DIST: the built web app (apps/web/dist). Set, the API serves the whole site from one origin.
+if (process.env.WEB_DIST) {
+  await serveWeb(app, process.env.WEB_DIST);
+  console.log(`serving the web app from ${process.env.WEB_DIST}`);
+}
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`tipjar api on :${info.port} (${config.network}), web origins: ${config.webOrigins.join(", ")}`);
 });

@@ -1,6 +1,7 @@
 import { CHAINS, EVM_CHAIN_KEYS, networkInfo, rpcUrl, type ChainKey, type Network } from "@tipjar/core";
 import { defineChain, type Chain } from "viem";
 import { createConfig, http, type Config } from "wagmi";
+import { API_URL } from "./api";
 import { injected, walletConnect } from "wagmi/connectors";
 
 export const NETWORK: Network = import.meta.env.VITE_NETWORK === "mainnet" ? "mainnet" : "testnet";
@@ -14,7 +15,15 @@ const RPC_OVERRIDES: Partial<Record<ChainKey, string>> = {
   robinhood: import.meta.env.VITE_RPC_ROBINHOOD,
 };
 
-export const rpcFor = (chain: ChainKey) => rpcUrl(chain, NETWORK, RPC_OVERRIDES);
+/**
+ * VITE_RPC_PROXY=1: chain reads go through this instance's API (`/api/rpc/<chain>`), which uses
+ * the server's own RPC providers, so no provider key ships in the page. A VITE_RPC_<CHAIN>
+ * still wins for that chain. Without either, the chain's public RPC is used.
+ */
+const RPC_PROXY = import.meta.env.VITE_RPC_PROXY === "1";
+
+export const rpcFor = (chain: ChainKey) =>
+  RPC_OVERRIDES[chain] || (RPC_PROXY ? `${API_URL}/api/rpc/${chain}` : rpcUrl(chain, NETWORK, RPC_OVERRIDES));
 
 /** viem chain definitions built from the core chain list, so there is one source of truth. */
 export const VIEM_CHAINS = Object.fromEntries(

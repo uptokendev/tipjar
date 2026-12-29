@@ -11,6 +11,7 @@ import type { WalletContextState } from "@solana/wallet-adapter-react";
 import type { Connection } from "@solana/web3.js";
 import { NETWORK } from "../config";
 import { TipCheckError } from "./errors";
+import { confirmSignature } from "./confirm";
 import type { SendStatus } from "./evm";
 
 /** Network fee headroom: 5,000 lamports per signature plus margin. */
@@ -70,8 +71,8 @@ export async function sendSolanaTip(args: {
   const signature = await wallet.sendTransaction(tx, connection, { preflightCommitment: "confirmed" });
   args.onSent?.(signature);
   onStatus("confirming");
-  const res = await connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
-  if (res.value.err) throw new TipCheckError("The transaction failed on chain. Nothing was sent.");
+  const res = await confirmSignature(connection, signature, lastValidBlockHeight);
+  if (res.err) throw new TipCheckError("The transaction failed on chain. Nothing was sent.");
   return signature;
 }
 

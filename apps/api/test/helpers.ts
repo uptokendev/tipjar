@@ -11,6 +11,7 @@ import { migrate, pgDb, type Db } from "../src/db.js";
 import type { EvmVerifier } from "../src/proofs.js";
 import { RateLimiter } from "../src/ratelimit.js";
 import { createTipService, type TipChecker } from "../src/tips.js";
+import { createRpcProxy } from "../src/rpcproxy.js";
 import type { FetchedFile } from "../src/safefetch.js";
 import { createVerificationService, type FileFetcher } from "../src/verifications.js";
 
@@ -108,7 +109,18 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
       return { chain, token, exists: true, symbol: "BURN", name: "Burn Token", decimals: 9, risk: null, refused: null, ...tokenInfo.get(`${chain}:${token}`) };
     },
   };
+  // Fake chain RPC behind the browser proxy: records what was passed on.
+  const rpcForwarded: { url: string; body: unknown }[] = [];
+  const rpcProxy = createRpcProxy({
+    network: "testnet",
+    overrides: {},
+    fetch: (async (url: string, init: RequestInit) => {
+      rpcForwarded.push({ url, body: JSON.parse(String(init.body)) });
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x2a" }));
+    }) as unknown as typeof fetch,
+  });
   const app = createApp({
+    rpcProxy,
     tips,
     verifications,
     tokens,
@@ -141,7 +153,7 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
     return { nonce: ch.body.nonce as string, signature: await signer.sign(ch.body.message), message: ch.body.message as string };
   }
 
-  return { db, app, call, prove, clock, onChainCalls, tips, chainTx, checks, price, verifications, web, fetched, chainBurn, tokenInfo, burnWorth, close: async () => {
+  return { db, app, call, prove, clock, onChainCalls, tips, chainTx, checks, price, verifications, web, fetched, chainBurn, tokenInfo, burnWorth, rpcForwarded, close: async () => {
     await verifications.settled(); // background checks after create/edit
     await db.close();
   } };

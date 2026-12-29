@@ -84,9 +84,9 @@ describe("link preview tags", () => {
       expect(html).not.toContain("<script>");
       expect(html).not.toContain("<b>");
       expect(html).toContain('<meta name="description" content="Beer &quot;$&amp;&quot; &lt;b&gt;">');
-      expect(html).toContain('<meta property="og:url" content="https://beer.memewar.zone/my-project">');
-      expect(html).toMatch(/<meta property="og:image" content="https:\/\/beer\.memewar\.zone\/og\/my-project\.png\?v=[0-9a-f]{10}">/);
-      expect(html).toMatch(/<meta name="twitter:image" content="https:\/\/beer\.memewar\.zone\/og\/my-project\.png\?v=[0-9a-f]{10}">/);
+      expect(html).toContain('<meta property="og:url" content="https://buymeabeer.xyz/my-project">');
+      expect(html).toMatch(/<meta property="og:image" content="https:\/\/buymeabeer\.xyz\/og\/my-project\.png\?v=[0-9a-f]{10}">/);
+      expect(html).toMatch(/<meta name="twitter:image" content="https:\/\/buymeabeer\.xyz\/og\/my-project\.png\?v=[0-9a-f]{10}">/);
       expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
       expect(html).not.toContain(GENERIC);
       expect(html).toContain('<meta charset="utf-8"><!--meta-start-->');
@@ -110,9 +110,9 @@ describe("link preview tags", () => {
     await makeJar();
     const app = await web();
     for (const path of ["/", "/nobody", "/new", "/my-project/edit"]) {
-      expect(await (await app.request(path)).text(), path).toBe(INDEX.replace('content="/og/default.png"', 'content="https://beer.memewar.zone/og/default.png"'));
+      expect(await (await app.request(path)).text(), path).toBe(INDEX.replace('content="/og/default.png"', 'content="https://buymeabeer.xyz/og/default.png"'));
     }
-    expect(await (await app.request("/og")).text()).toContain('content="https://beer.memewar.zone/og/default.png"');
+    expect(await (await app.request("/og")).text()).toContain('content="https://buymeabeer.xyz/og/default.png"');
     const plain = await web("<!doctype html><title>Plain</title>");
     expect(await (await plain.request("/my-project")).text()).toBe("<!doctype html><title>Plain</title>");
   });
@@ -128,7 +128,7 @@ describe("link preview tags", () => {
 
   it("uses PUBLIC_URL, else the first web origin", () => {
     expect(loadConfig({ WEB_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173" }).publicUrl).toBe("http://localhost:5173");
-    expect(loadConfig({ PUBLIC_URL: "https://beer.memewar.zone/" }).publicUrl).toBe("https://beer.memewar.zone");
+    expect(loadConfig({ PUBLIC_URL: "https://buymeabeer.xyz/" }).publicUrl).toBe("https://buymeabeer.xyz");
   });
 });
 
@@ -212,7 +212,7 @@ describe("link preview picture", () => {
     expect(drawable("Zoë & Ωmega © Жар", "z")).toBe("Zoë & Ωmega © Жар");
     expect(drawable("啤酒", "pijiu")).toBe("pijiu");
     expect(drawable("🍺🍺", "cheers")).toBe("cheers");
-    const card = jarCardSvg({ slug: "w".repeat(40), name: "W".repeat(60), usdCents: 0, count: 0, verified: `${"long-".repeat(20)}.example`, logo: null }, "beer.memewar.zone");
+    const card = jarCardSvg({ slug: "w".repeat(40), name: "W".repeat(60), usdCents: 0, count: 0, verified: `${"long-".repeat(20)}.example`, logo: null }, "buymeabeer.xyz");
     expect(card).toContain("Be the first to buy one");
   });
 });

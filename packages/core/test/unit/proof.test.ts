@@ -8,7 +8,7 @@ const base: ProofChallenge = {
   action: "create",
   slug: "my-project",
   nonce: "a1b2c3d4e5f6a7b8",
-  origin: "https://tip.memewar.zone",
+  origin: "https://buymeabeer.xyz",
   evmChainId: 8453,
   network: "mainnet",
   wallets: { evm: { address: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", chains: ["ethereum", "base"] } },
@@ -20,23 +20,23 @@ describe("buildProofMessage", () => {
   it("EVM: a valid EIP-4361 message bound to our domain, the jar and the nonce", () => {
     const msg = buildProofMessage(base);
     const parsed = parseSiweMessage(msg);
-    expect(parsed).toMatchObject({ domain: "tip.memewar.zone", address: base.address, chainId: 8453, nonce: base.nonce, uri: "https://tip.memewar.zone", version: "1" });
+    expect(parsed).toMatchObject({ domain: "buymeabeer.xyz", address: base.address, chainId: 8453, nonce: base.nonce, uri: "https://buymeabeer.xyz", version: "1" });
     expect(parsed.statement).toContain('create the tip jar "my-project"');
     expect(parsed.statement).toContain("Tips will go to: EVM 0xaf88d065e77c8cC2239327C5EDb3A432268e5831 on Ethereum, Base.");
-    expect(validateSiweMessage({ message: parsed, domain: "tip.memewar.zone", time: new Date("2026-12-28T15:05:00Z") })).toBe(true);
+    expect(validateSiweMessage({ message: parsed, domain: "buymeabeer.xyz", time: new Date("2026-12-28T15:05:00Z") })).toBe(true);
     expect(validateSiweMessage({ message: parsed, domain: "evil.example", time: new Date("2026-12-28T15:05:00Z") })).toBe(false);
-    expect(validateSiweMessage({ message: parsed, domain: "tip.memewar.zone", time: new Date("2026-12-28T15:11:00Z") })).toBe(false);
+    expect(validateSiweMessage({ message: parsed, domain: "buymeabeer.xyz", time: new Date("2026-12-28T15:11:00Z") })).toBe(false);
   });
 
   it("Solana: SIWS layout with domain, address, chain and times", () => {
     const msg = buildProofMessage({ ...base, kind: "solana", address: "So11111111111111111111111111111111111111112", action: "edit", network: "testnet", wallets: { solana: { address: "So11111111111111111111111111111111111111112" } } });
     expect(msg.split("\n")).toEqual([
-      "tip.memewar.zone wants you to sign in with your Solana account:",
+      "buymeabeer.xyz wants you to sign in with your Solana account:",
       "So11111111111111111111111111111111111111112",
       "",
       'Prove you own this wallet to change the tip jar "my-project". Tips will go to: Solana So11111111111111111111111111111111111111112. This is free and sends no transaction.',
       "",
-      "URI: https://tip.memewar.zone",
+      "URI: https://buymeabeer.xyz",
       "Version: 1",
       "Chain ID: devnet",
       "Nonce: a1b2c3d4e5f6a7b8",

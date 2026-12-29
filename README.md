@@ -7,7 +7,7 @@ Robinhood Chain.
 A tip is **one plain transfer from the tipper's wallet to the project's wallet**. There is no
 contract, no fee and no custody: the site builds the transaction, the wallet signs it, done.
 
-Hosted at `beer.memewar.zone` (coming). The repo and
+Hosted at `buymeabeer.xyz` (coming). The repo and
 packages are named `tipjar`. MIT licensed; run your own copy if you like.
 
 ## Status
@@ -106,7 +106,7 @@ A jar that only takes Buy & burn counts its burns in the card and badge total.
 ## Website button
 
 ```html
-<script src="https://beer.memewar.zone/embed.js" data-jar="my-project" async></script>
+<script src="https://buymeabeer.xyz/embed.js" data-jar="my-project" async></script>
 ```
 
 | Attribute | |
@@ -125,7 +125,7 @@ ready to copy.
 ## README badge
 
 ```markdown
-[![Buy me a beer](https://beer.memewar.zone/badge/my-project.svg)](https://beer.memewar.zone/my-project)
+[![Buy me a beer](https://buymeabeer.xyz/badge/my-project.svg)](https://buymeabeer.xyz/my-project)
 ```
 
 It reads like "beer | $1.2k from 312" (the total and the number of tips), or "beer | buy one"

@@ -52,7 +52,7 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
   let t = opts.start ?? new Date("2026-12-28T12:00:00.000Z");
   const clock = { now: () => t, advance: (ms: number) => (t = new Date(t.getTime() + ms)) };
   const onChainCalls: EvmChainKey[] = [];
-  const config: Config = { network: "testnet", webOrigins: [ORIGIN], publicUrl: "https://beer.memewar.zone", rpcProxyPerMinute: 3000, port: 0, trustProxy: false, rpcOverrides: {}, priceRpc: "", ...opts.config };
+  const config: Config = { network: "testnet", webOrigins: [ORIGIN], publicUrl: "https://buymeabeer.xyz", rpcProxyPerMinute: 3000, port: 0, trustProxy: false, rpcOverrides: {}, priceRpc: "", ...opts.config };
   // Fake chain: tests put what the chain "says" about a transaction here.
   const chainTx = new Map<string, TipCheck | (() => TipCheck)>();
   // Buy & burns the fake chain knows, by `${chain}:${hash}`.

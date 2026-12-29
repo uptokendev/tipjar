@@ -68,7 +68,7 @@ export async function getJar(slug: string): Promise<PublicJar | null> {
 export const checkSlug = (slug: string) =>
   request<{ available: boolean; reason?: string }>("GET", `/api/slugs/${encodeURIComponent(slug)}`);
 
-export const createChallenge = (args: { kind: ProofKind; address: string; action: ProofAction; slug: string; wallets?: Jar["wallets"]; burn?: Jar["burn"]; tipId?: string; evmChainId?: number }) =>
+export const createChallenge = (args: { kind: ProofKind; address: string; action: ProofAction; slug: string; wallets?: Jar["wallets"]; burn?: Jar["burn"]; coin?: Jar["coin"]; tipId?: string; evmChainId?: number }) =>
   request<{ nonce: string; message: string; expiresAt: string }>("POST", "/api/challenges", args);
 
 export const createJar = (jar: Jar, proofs: Proof[]) => request<PublicJar>("POST", "/api/jars", { jar, proofs });

@@ -16,7 +16,7 @@
  *   once per 30 s per jar, 10 per 10 minutes per caller), so a file put up a moment ago counts.
  */
 
-import { CHAINS, jarAddressKey, jarRecipient, matchJarFile, tokenKey, verifySources, type ChainKey, type Jar, type VerifyKind, type VerifySource } from "@tipjar/core";
+import { CHAINS, jarAddressKey, jarCoin, jarRecipient, matchJarFile, tokenKey, verifySources, type ChainKey, type Jar, type VerifyKind, type VerifySource } from "@tipjar/core";
 import type { Db } from "./db.js";
 import type { TipGate } from "./tips.js";
 import { noOwnerRegistry, type OwnerAnswer, type OwnerRegistry } from "./owners.js";
@@ -83,9 +83,12 @@ export interface VerificationService {
   /** The registry's answer for one token. */
   owners(chain: ChainKey, token: string): Promise<OwnerAnswer>;
   /**
-   * May this jar take a plain tip, as far as its coin goes? "unknown": the registry could not
-   * be asked and no recent answer names the jar's wallet.
+   * May this jar take a plain tip, as far as its coin goes? "yes": it names no coin, or the
+   * registry names its wallet as the owner. "unknown": the registry could not be asked and no
+   * recent answer names the jar's wallet.
    */
+  ownership(row: JarRow, answer?: OwnerAnswer): Promise<TipGate>;
+  /** ownership() of the jar as it is now. */
   tipGate(jarId: string): Promise<TipGate>;
   statusFor(row: JarRow): Promise<VerificationStatus[]>;
   /** One pass of the background loop. Returns how many jars it checked. */
@@ -201,10 +204,11 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
     return statusFor(row);
   }
 
-  /** Does the registry name the jar's wallet on the token's chain as an owner of the token? */
+  /** Does the registry name the jar's wallet on the coin's chain as an owner of the jar's coin? */
   async function ownership(jar: Jar, answer?: OwnerAnswer): Promise<TipGate> {
-    if (!jar.burn) return "yes";
-    const { chain, token } = jar.burn;
+    const coin = jarCoin(jar);
+    if (!coin) return "yes";
+    const { chain, token } = coin;
     // Only a wallet the jar has on the token's own chain: an EVM address listed for Base says
     // nothing about the same address on a chain the jar does not list.
     const wallet = jarRecipient(jar, chain);
@@ -238,6 +242,7 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
     },
     statusFor,
     owners: (chain, token) => ownerRegistry.owners(chain, token),
+    ownership: (row, answer) => ownership(rowToJar(row), answer),
     async tipGate(jarId) {
       const row = await getJarById(db, jarId);
       return row ? ownership(rowToJar(row)) : "unknown";

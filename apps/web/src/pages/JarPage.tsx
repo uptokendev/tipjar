@@ -1,4 +1,4 @@
-import { explorerAddressUrl, jarChains, networkInfo, type Jar } from "@tipjar/core";
+import { explorerAddressUrl, jarChains, jarCoin, networkInfo, type Jar } from "@tipjar/core";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Beer } from "../components/Beer";
@@ -68,15 +68,16 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven, tipsAllow
   const changedDaysAgo = walletsChangedAt ? Math.floor((Date.now() - new Date(walletsChangedAt).getTime()) / DAY) : null;
   const links = Object.entries(jar.links ?? {}).filter(([, v]) => v) as [string, string][];
   const chains = jarChains(jar);
-  // The jar offers beers, but its coin's launchpad has not confirmed the owner: Buy & burn only for now.
-  const ownerPending = !!jar.burn && !jar.burn.tipsOff && tipsAllowed === false;
+  const coin = jarCoin(jar);
+  // The jar offers beers, but its coin's launchpad has not confirmed the owner: no beers for now.
+  const ownerPending = !!coin && !jar.burn?.tipsOff && tipsAllowed === false;
   const tabs = !!jar.burn && !jar.burn.tipsOff && !ownerPending;
   const shown = jar.burn && !tabs ? "burn" : mode;
   // The same token lookup the Buy & burn form uses.
   const token = useQuery({
-    queryKey: ["token", jar.burn?.chain, jar.burn?.token],
-    queryFn: () => getTokenInfo(jar.burn!.chain, jar.burn!.token),
-    enabled: ownerPending,
+    queryKey: ["token", coin?.chain, coin?.token],
+    queryFn: () => getTokenInfo(coin!.chain, coin!.token),
+    enabled: !!coin,
     staleTime: 5 * 60_000,
   });
   return (
@@ -118,35 +119,39 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven, tipsAllow
         {jar.slug !== "preview" && <Totals jar={jar} />}
         {ownerPending && (
           <p className="muted small">
-            Beers to this jar's wallet open once the coin's launchpad confirms the owner of {token.data?.symbol ?? "its coin"}. Until then you can buy and burn it.
+            Beers to this jar's wallet open once the coin's launchpad confirms the owner of {token.data?.symbol ?? "its coin"}.
+            {jar.burn ? " Until then you can buy and burn it." : ""}
           </p>
         )}
       </div>
       <div className="jar-buy">
         {changedDaysAgo !== null && changedDaysAgo < 7 && (
           <div className="card warn-card">
-            The receiving wallets{jar.burn ? " or the Buy & burn token" : ""} of this jar changed{" "}
+            The receiving wallets{coin ? " or the coin" : ""} of this jar changed{" "}
             {changedDaysAgo === 0 ? "today" : changedDaysAgo === 1 ? "yesterday" : `${changedDaysAgo} days ago`}. If you know the project, check the
             address below with them before you buy a beer.
           </div>
         )}
-        <div className={`card buy-card${tabs ? " has-tabs" : ""}`}>
-          {tabs && (
-            <div className="mode-switch">
-              <button type="button" aria-pressed={mode === "tip"} onClick={() => setMode("tip")}>
-                Buy a beer
-              </button>
-              <button type="button" aria-pressed={mode === "burn"} onClick={() => setMode("burn")}>
-                Buy & burn
-              </button>
-            </div>
-          )}
-          {shown === "burn" && jar.burn ? (
-            <BurnForm slug={jar.slug} burn={jar.burn} proven={!!burnProven} jarName={jar.name} />
-          ) : (
-            chains.length > 0 && <TipForm jar={jar} chains={chains} />
-          )}
-        </div>
+        {/* A coin jar without Buy & burn has nothing to sell until its owner is confirmed. */}
+        {(!ownerPending || jar.burn) && (
+          <div className={`card buy-card${tabs ? " has-tabs" : ""}`}>
+            {tabs && (
+              <div className="mode-switch">
+                <button type="button" aria-pressed={mode === "tip"} onClick={() => setMode("tip")}>
+                  Buy a beer
+                </button>
+                <button type="button" aria-pressed={mode === "burn"} onClick={() => setMode("burn")}>
+                  Buy & burn
+                </button>
+              </div>
+            )}
+            {shown === "burn" && jar.burn ? (
+              <BurnForm slug={jar.slug} burn={jar.burn} proven={!!burnProven} jarName={jar.name} />
+            ) : (
+              !ownerPending && chains.length > 0 && <TipForm jar={jar} chains={chains} />
+            )}
+          </div>
+        )}
       </div>
       <div className="jar-rest">
         {jar.slug !== "preview" && <TipFeed slug={jar.slug} />}
@@ -163,11 +168,12 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven, tipsAllow
               </a>
             </div>
           )}
-          {jar.burn && (
+          {coin && (
             <div>
-              Buy & burn token on {networkInfo(jar.burn.chain, NETWORK).name}:{" "}
-              <a href={explorerAddressUrl(jar.burn.chain, NETWORK, jar.burn.token)} target="_blank" rel="noreferrer" className="mono">
-                {jar.burn.token}
+              {jar.burn ? "Buy & burn token" : "Coin of this jar"}
+              {token.data?.symbol ? ` ${token.data.symbol}` : ""} on {networkInfo(coin.chain, NETWORK).name}:{" "}
+              <a href={explorerAddressUrl(coin.chain, NETWORK, coin.token)} target="_blank" rel="noreferrer" className="mono">
+                {coin.token}
               </a>
             </div>
           )}

@@ -28,13 +28,24 @@ export interface Jar {
    * offers only Buy & burn, no plain tips to its wallets.
    */
   burn?: JarBurn;
+  /** The coin this jar is for. With Buy & burn it can only be that token (see jarCoin). */
+  coin?: JarCoin;
 }
 
-export interface JarBurn {
+export interface JarCoin {
   chain: ChainKey;
   /** EVM: checksummed contract address. Solana: the mint, base58. */
   token: string;
+}
+
+export interface JarBurn extends JarCoin {
   tipsOff?: boolean;
+}
+
+/** The coin a jar names: `coin`, else its Buy & burn token. */
+export function jarCoin(jar: Pick<Jar, "coin" | "burn">): JarCoin | undefined {
+  const named = jar.coin ?? jar.burn;
+  return named && { chain: named.chain, token: named.token };
 }
 
 /** Native coins and their wrapped forms, which there is no sense in burning. */
@@ -54,8 +65,22 @@ export function parseJarBurn(input: unknown): JarBurn | undefined {
   if (input === undefined || input === null) return undefined;
   if (typeof input !== "object") throw new JarError("Buy & burn must be an object");
   const raw = input as Record<string, unknown>;
+  const { chain, token } = parseToken(raw, "Pick the network of the token to burn");
+  if (raw.tipsOff !== undefined && typeof raw.tipsOff !== "boolean") throw new JarError("tipsOff must be true or false");
+  return { chain, token, ...(raw.tipsOff ? { tipsOff: true } : {}) };
+}
+
+/** Validates the coin a jar is for, by the same rules as a Buy & burn token. */
+export function parseJarCoin(input: unknown): JarCoin | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== "object") throw new JarError("The coin must be an object");
+  return parseToken(input as Record<string, unknown>, "Pick the network of the coin");
+}
+
+/** A project token on one of our chains, with the address in its usual form. */
+function parseToken(raw: Record<string, unknown>, noChain: string): JarCoin {
   const chain = raw.chain;
-  if (!isChainKey(chain)) throw new JarError("Pick the network of the token to burn");
+  if (!isChainKey(chain)) throw new JarError(noChain);
   const given = typeof raw.token === "string" ? raw.token.trim() : "";
   let token: string;
   if (CHAINS[chain].kind === "evm") {
@@ -70,8 +95,7 @@ export function parseJarBurn(input: unknown): JarBurn | undefined {
   }
   const stable = [...TOKENS[chain].mainnet, ...TOKENS[chain].testnet].some((t) => t.address.toLowerCase() === token.toLowerCase());
   if (stable || NOT_BURNABLE.has(token.toLowerCase())) throw new JarError("Pick the project's own token, not a stablecoin or the network's coin");
-  if (raw.tipsOff !== undefined && typeof raw.tipsOff !== "boolean") throw new JarError("tipsOff must be true or false");
-  return { chain, token, ...(raw.tipsOff ? { tipsOff: true } : {}) };
+  return { chain, token };
 }
 
 export class JarError extends Error {}
@@ -129,6 +153,10 @@ export function parseJar(input: unknown): Jar {
   }
   if (!wallets.evm && !wallets.solana) throw new JarError("Add at least one wallet");
   const burn = parseJarBurn(raw.burn);
+  const coin = parseJarCoin(raw.coin);
+  if (burn && coin && (burn.chain !== coin.chain || burn.token !== coin.token)) {
+    throw new JarError("The coin of this jar and its Buy & burn token must be the same");
+  }
 
   return {
     slug,
@@ -142,6 +170,7 @@ export function parseJar(input: unknown): Jar {
     },
     wallets,
     ...(burn ? { burn } : {}),
+    ...(coin ? { coin } : {}),
   };
 }
 

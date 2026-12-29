@@ -3,7 +3,7 @@
  *
  *   GET  /api/health
  *   GET  /api/jars/:slug              public jar
- *   GET  /api/jars?token=<chain>:<address>     jars whose Buy & burn token is this one
+ *   GET  /api/jars?token=<chain>:<address>     jars for this coin (their coin or Buy & burn token)
  *   GET  /api/slugs/:slug             is this name free?
  *   POST /api/challenges              message to sign for one wallet, one action, one jar
  *   POST /api/jars                    create a jar: every wallet on it must be proven
@@ -22,8 +22,8 @@
  * Money never passes through here. The worst a bug could do is point a jar at the
  * wrong wallet, so every rule below is about who may set a receiving address.
  *
- * A jar that names a Buy & burn token takes plain beers only once the owner registry names one
- * of its wallets as the token's owner; until then it is Buy & burn only.
+ * A jar that names a coin (`coin`, or a Buy & burn token) takes plain beers only once the owner
+ * registry names one of its wallets as that coin's owner.
  */
 
 import { randomBytes } from "node:crypto";
@@ -31,7 +31,8 @@ import {
   buildProofMessage,
   CHAINS,
   cleanTipText,
-  parseJarBurn,
+  parseJarCoin,
+  jarCoin,
   isChainKey,
   jarChains,
   jarRecipient,
@@ -77,7 +78,7 @@ import {
   markChallengesUsed,
   rowToJar,
   rowToPublicJar,
-  jarsByBurnToken,
+  jarsByCoin,
   updateJar,
   type ChallengeRow,
   type JarRow,
@@ -220,11 +221,10 @@ export function createApp(deps: AppDeps) {
 
   /** A jar as the site and other services read it. Computed on every read, so a new proof shows by itself. */
   async function publicJar(row: JarRow, answer?: OwnerAnswer) {
-    const [verified, burnProof] = await Promise.all([verifications.publicFor(row), verifications.burnProof(row, answer)]);
-    const jar = rowToJar(row);
-    // No networks: the jar switched plain tips off itself. With a token: only for its owner,
+    const [verified, burnProof, owned] = await Promise.all([verifications.publicFor(row), verifications.burnProof(row, answer), verifications.ownership(row, answer)]);
+    // No networks: the jar switched plain tips off itself. With a coin: only for its owner,
     // as the registry knows it. A tipjar.json on the jar's own site does not prove that.
-    const tipsAllowed = jarChains(jar).length > 0 && (!jar.burn || burnProof === "registry");
+    const tipsAllowed = jarChains(rowToJar(row)).length > 0 && owned === "yes";
     return { ...rowToPublicJar(row), verified, burnProven: burnProof !== null, burnProof, tipsAllowed };
   }
 
@@ -233,14 +233,14 @@ export function createApp(deps: AppDeps) {
     const value = c.req.query("token") ?? "";
     const at = value.indexOf(":");
     if (at < 0) throw new ApiError(400, "token must be <network>:<address>");
-    // Validated and normalised like a jar's Buy & burn token.
-    const burn = parseJarBurn({ chain: value.slice(0, at), token: value.slice(at + 1) })!;
-    let rows = await jarsByBurnToken(db, burn.chain, burn.token);
+    // Validated and normalised like a jar's coin.
+    const coin = parseJarCoin({ chain: value.slice(0, at), token: value.slice(at + 1) })!;
+    let rows = await jarsByCoin(db, coin.chain, coin.token);
     let answer: OwnerAnswer | undefined;
     if (rows.length) {
-      // One registry lookup for the request: every row has the same token.
-      answer = await verifications.owners(burn.chain, burn.token);
-      if (answer.owners.length) rows = await jarsByBurnToken(db, burn.chain, burn.token, answer.owners.map((o) => o.address));
+      // One registry lookup for the request: every row is for the same coin.
+      answer = await verifications.owners(coin.chain, coin.token);
+      if (answer.owners.length) rows = await jarsByCoin(db, coin.chain, coin.token, answer.owners.map((o) => o.address));
     }
     c.header("cache-control", "public, max-age=0, s-maxage=30");
     return c.json({ jars: await Promise.all(rows.map((r) => publicJar(r, answer))) });
@@ -257,10 +257,10 @@ export function createApp(deps: AppDeps) {
   app.get("/api/tokens/:chain/:address", async (c) => {
     limit(c, "read", 600, 60_000);
     const chain = c.req.param("chain");
-    // Validated like a jar's Buy & burn token (also refuses stablecoins and native coins).
-    const burn = parseJarBurn({ chain, token: c.req.param("address") })!;
+    // Validated like a jar's coin (also refuses stablecoins and native coins).
+    const coin = parseJarCoin({ chain, token: c.req.param("address") })!;
     c.header("cache-control", "public, max-age=300");
-    return c.json(await tokens.info(burn.chain, burn.token));
+    return c.json(await tokens.info(coin.chain, coin.token));
   });
 
   app.get("/api/jars/:slug/verification", async (c) => {
@@ -308,7 +308,7 @@ export function createApp(deps: AppDeps) {
     const slug = checkSlug(typeof body.slug === "string" ? body.slug.toLowerCase() : body.slug);
     const address = kind === "evm" ? normalizeEvmAddress(String(body.address ?? "")) : parseSolanaAddress(String(body.address ?? "")).toBase58();
 
-    let subject: { wallets?: Jar["wallets"]; burn?: Jar["burn"]; tipId?: string };
+    let subject: { wallets?: Jar["wallets"]; burn?: Jar["burn"]; coin?: Jar["coin"]; tipId?: string };
     if (action === "hide" || action === "show" || action === "remove") {
       // Hiding a message or removing a tip: a wallet on the jar now signs for one tip of this jar.
       const current = await getJar(db, slug);
@@ -322,8 +322,8 @@ export function createApp(deps: AppDeps) {
     } else {
       // The receiving wallets the jar will have after this action. They are written into
       // the message, and the signature later only counts for a jar with exactly these.
-      const next = parseJar({ slug, name: "x", wallets: body.wallets, burn: body.burn });
-      subject = { wallets: next.wallets, ...(next.burn ? { burn: next.burn } : {}) };
+      const next = parseJar({ slug, name: "x", wallets: body.wallets, burn: body.burn, coin: body.coin });
+      subject = { wallets: next.wallets, ...(next.burn ? { burn: next.burn } : {}), ...(next.coin ? { coin: next.coin } : {}) };
     }
     const onNew = subject.wallets ? jarWallets({ slug, name: "x", wallets: subject.wallets }).some((w) => w.kind === kind && w.address === address) : false;
 
@@ -419,7 +419,7 @@ export function createApp(deps: AppDeps) {
     if (await getJar(db, jar.slug)) throw new ApiError(409, "That name is taken");
 
     const evmChains = jar.wallets.evm?.chains ?? [];
-    const proofs = await verifyProofs(inputs, "create", jar.slug, walletsIntent(jar.wallets, jar.burn), () => evmChains);
+    const proofs = await verifyProofs(inputs, "create", jar.slug, walletsIntent(jar.wallets, jar.burn, jar.coin), () => evmChains);
 
     // Every wallet on the jar is proven, and no proof is for a wallet that is not on it.
     const proven = new Set(proofs.map((p) => walletKey(p.challenge.kind, p.challenge.address)));
@@ -456,7 +456,7 @@ export function createApp(deps: AppDeps) {
     // An EVM proof is checked on every chain the wallet is on now AND every chain it will
     // be on. A smart-contract wallet only authorises a change if it passes on the chains
     // the jar lists today (the request cannot pick easier ones), and covers the new ones.
-    const proofs = await verifyProofs(inputs, "edit", slug, walletsIntent(jar.wallets, jar.burn), (address) => {
+    const proofs = await verifyProofs(inputs, "edit", slug, walletsIntent(jar.wallets, jar.burn, jar.coin), (address) => {
       const chains = new Set<EvmChainKey>();
       if (address === before.wallets.evm?.address) before.wallets.evm.chains.forEach((c) => chains.add(c));
       if (address === newEvm?.address) newEvm.chains.forEach((c) => chains.add(c));
@@ -478,8 +478,10 @@ export function createApp(deps: AppDeps) {
 
     const addressesChanged = before.wallets.evm?.address !== newEvm?.address || before.wallets.solana?.address !== jar.wallets.solana?.address;
     const chainsChanged = walletsIntent(before.wallets) !== walletsIntent(jar.wallets);
-    // Tippers' money buys the Buy & burn token: a new one is flagged like a new wallet.
-    const burnChanged = before.burn?.chain !== jar.burn?.chain || before.burn?.token !== jar.burn?.token;
+    // Tippers' money buys the Buy & burn token: a new one is flagged like a new wallet. So is
+    // another coin for the jar (or none), which changes who may take beers on it.
+    const other = (a?: { chain: string; token: string }, b?: { chain: string; token: string }) => a?.chain !== b?.chain || a?.token !== b?.token;
+    const coinChanged = other(before.burn, jar.burn) || other(jarCoin(before), jarCoin(jar));
 
     const row = await db.tx(async (q) => {
       const locked = await getJar(q, slug, true);
@@ -501,7 +503,7 @@ export function createApp(deps: AppDeps) {
         }
       }
       // For a smart-contract wallet, another chain can mean another owner: warn like a new wallet.
-      const walletsChanged = addressesChanged || burnChanged || (chainsChanged && contractWallet);
+      const walletsChanged = addressesChanged || coinChanged || (chainsChanged && contractWallet);
       await consumeChallenges(q, proofs);
       const updated = await updateJar(q, current.id, current.version, jar, now(), walletsChanged);
       if (!updated) throw new ApiError(409, "This jar changed while you were editing. Reload and try again.");
@@ -534,7 +536,7 @@ export function createApp(deps: AppDeps) {
     const message = cleanTipText(body.message, "message");
     const recipient = kind === "burn" ? jar.burn!.token : jarRecipient(jar, chain as ChainKey)!;
     // A jar with a coin takes beers only once its owner is verified for it. Burns are not affected.
-    const gate: TipGate = kind === "tip" && jar.burn ? await verifications.tipGate(row.id) : "yes";
+    const gate: TipGate = kind === "tip" && jarCoin(jar) ? await verifications.tipGate(row.id) : "yes";
     const tip = await tips.claim({ jarId: row.id, chain: chain as ChainKey, hash, recipient, kind, name, message, gate });
     return c.json({ status: tip.status, ...(tip.reason ? { reason: tip.reason } : {}), tip: tips.toPublic(tip) });
   });

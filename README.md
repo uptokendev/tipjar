@@ -195,9 +195,13 @@ so the jar only offers Buy & burn.
   or one that cannot be bought is refused.
 - A jar can name any token with a route. **A jar that names a coin takes beers only when the
   coin's launchpad confirms that one of the jar's wallets owns it**, through the owner registry
-  below. Until then it is Buy & burn only: nothing can be paid to the jar's wallets through the
-  site and a plain tip is not recorded. It opens by itself once confirmed. An instance without
-  an owner registry keeps every coin jar Buy & burn only.
+  below. A jar names a coin with its `coin` field or with a Buy & burn token (`coin` can also
+  be set without Buy & burn; with both, they are the same token). Until confirmed, nothing can
+  be paid to the jar's wallets through the site and a plain tip is not recorded: a Buy & burn
+  jar offers only that, a jar with just a `coin` offers nothing yet. Beers open by themselves
+  once confirmed. An instance without an owner registry keeps every coin jar closed to beers.
+  Changing or removing the coin needs the same signatures as a wallet change and shows the
+  7-day warning.
 - Unless the owner is confirmed or the jar's verified file lists the token, the page warns
   "This project has not proven it owns this token." To list it in the file, add the token to
   the jar's entry in `tipjar.json`:
@@ -250,9 +254,10 @@ jar's wallet rejects it.
 
 - `GET /api/jars/<name>` includes `burnProven`, `burnProof` (`"file"`, `"registry"` or `null`)
   and `tipsAllowed`.
-- `GET /api/jars?token=<chain>:<address>` returns `{"jars": [...]}`: the jars whose Buy & burn
-  token is that token, the confirmed owner's first and then newest first, at most 20, each shaped like `GET /api/jars/<name>`. Any
-  wallet owner can make a jar that names any coin, so check for `burnProof: "registry"`.
+- `GET /api/jars?token=<chain>:<address>` returns `{"jars": [...]}`: the jars whose coin (`coin`
+  or Buy & burn token) is that token, the confirmed owner's first and then newest first, at most 20, each shaped like `GET /api/jars/<name>`. Any
+  wallet owner can make a jar that names any coin, so check `tipsAllowed` (or, for a jar with
+  plain tips switched off, `burnProof: "registry"`).
 
 To call the API from another site's pages, add that origin to `WEB_ORIGINS`.
 

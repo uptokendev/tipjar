@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jarChains, jarRecipient, parseJar, JarError } from "../../src/index.js";
+import { jarChains, jarCoin, jarRecipient, parseJar, JarError } from "../../src/index.js";
 
 const good = {
   slug: "my-project",
@@ -36,4 +36,21 @@ describe("parseJar", () => {
   });
 
   it("refuses non-objects", () => expect(() => parseJar("x")).toThrow(JarError));
+});
+
+describe("the coin of a jar", () => {
+  const base = { slug: "acme", name: "Acme", wallets: { evm: { address: "0x2222222222222222222222222222222222222222", chains: ["base"] } } };
+  const token = "0x532f27101965dd16442E59d40670FaF5eBB142E4";
+
+  it("is checked like a Buy & burn token and must be that token when both are set", () => {
+    expect(parseJar({ ...base, coin: { chain: "base", token: token.toLowerCase(), tipsOff: true } }).coin).toEqual({ chain: "base", token });
+    expect(() => parseJar({ ...base, coin: { chain: "base", token: "0x036CbD53842c5426634e7929541eC2318f3dCF7e" } })).toThrow(/stablecoin/);
+    expect(() => parseJar({ ...base, coin: { chain: "moon", token } })).toThrow(/network/);
+    expect(() => parseJar({ ...base, coin: { chain: "bnb", token }, burn: { chain: "base", token } })).toThrow(/must be the same/);
+  });
+
+  it("is the burn token when the jar names no coin", () => {
+    expect(jarCoin(parseJar({ ...base, burn: { chain: "base", token, tipsOff: true } }))).toEqual({ chain: "base", token });
+    expect(jarCoin(parseJar(base))).toBeUndefined();
+  });
 });

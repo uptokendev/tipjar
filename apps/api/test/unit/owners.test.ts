@@ -274,6 +274,106 @@ describe("jars by token", () => {
   });
 });
 
+describe("a jar for a coin", () => {
+  const coin = { chain: "base", token: TOKEN };
+
+  async function coinJar(slug: string, extra: Record<string, unknown> = { coin }, wallet = evmSigner()) {
+    const jar = { ...jarBody(slug, wallet.address), ...extra };
+    const res = await s!.call("POST", "/api/jars", { jar, proofs: [await s!.prove(wallet, "create", jar)] });
+    return { jar, wallet, res };
+  }
+
+  // The helper's prove() does not send `coin`; these ask for the message themselves.
+  async function prove(wallet: ReturnType<typeof evmSigner>, action: "create" | "edit", jar: Record<string, any>) {
+    const ch = await s!.call("POST", "/api/challenges", { kind: "evm", address: wallet.address, action, slug: jar.slug, wallets: jar.wallets, burn: jar.burn, coin: jar.coin });
+    expect(ch.status).toBe(200);
+    return { nonce: ch.body.nonce as string, signature: await wallet.sign(ch.body.message), message: ch.body.message as string };
+  }
+
+  it("is stored, named in the signed message and takes beers only for its owner", async () => {
+    const r = fakeRegistry();
+    s = await setup({ ownerRegistry: r.registry });
+    const wallet = evmSigner();
+    const jar = { ...jarBody("acme", wallet.address), coin: { chain: "base", token: TOKEN.toLowerCase() } };
+    const proof = await prove(wallet, "create", jar);
+    expect(proof.message).toContain(`This jar is for the coin: token ${TOKEN} on Base Sepolia.`);
+    const res = await s.call("POST", "/api/jars", { jar, proofs: [proof] });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ coin, burnProven: false, burnProof: null, tipsAllowed: false });
+    expect(res.body.burn).toBeUndefined();
+
+    s.chainTx.set(`base:${HASH(1)}`, confirmed());
+    expect((await plain("acme", HASH(1))).body).toMatchObject({ status: "rejected", reason: REFUSED });
+    r.known.set(`base:${TOKEN}`, owns(wallet.address));
+    expect(await get("acme")).toMatchObject({ coin, burnProof: null, tipsAllowed: true });
+    expect((await plain("acme", HASH(1))).body.status).toBe("confirmed");
+  });
+
+  it("may name the same token as Buy & burn, not another one", async () => {
+    s = await setup();
+    const wallet = evmSigner();
+    const jar = { ...jarBody("acme", wallet.address), coin, burn: coin };
+    const res = await s.call("POST", "/api/jars", { jar, proofs: [await prove(wallet, "create", jar)] });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ coin, burn: coin, tipsAllowed: false });
+
+    for (const other of [{ chain: "bnb", token: TOKEN }, { chain: "base", token: OTHER }]) {
+      const bad = { ...jarBody("other", wallet.address), coin: other, burn: coin };
+      const ch = await s.call("POST", "/api/challenges", { kind: "evm", address: wallet.address, action: "create", slug: "other", wallets: bad.wallets, burn: bad.burn, coin: bad.coin });
+      expect(ch.status).toBe(400);
+      expect(ch.body.error).toMatch(/must be the same/);
+      expect((await s.call("POST", "/api/jars", { jar: bad, proofs: [{ nonce: "x", signature: "x" }] })).body.error).toMatch(/must be the same/);
+    }
+  });
+
+  it("a signature for one coin, or none, cannot set another", async () => {
+    s = await setup();
+    const wallet = evmSigner();
+    const jar = { ...jarBody("acme", wallet.address), coin };
+    for (const signed of [{ ...jar, coin: { chain: "base", token: OTHER } }, { ...jar, coin: undefined }]) {
+      const res = await s.call("POST", "/api/jars", { jar, proofs: [await prove(wallet, "create", signed)] });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/changed after you signed/);
+    }
+    // Nor can a signature that named the coin make a jar without it, which would take beers.
+    const res = await s.call("POST", "/api/jars", { jar: { ...jar, coin: undefined }, proofs: [await prove(wallet, "create", jar)] });
+    expect(res.status).toBe(400);
+  });
+
+  it("changing or removing the coin warns for 7 days; naming the burn token as the coin does not", async () => {
+    s = await setup();
+    const wallet = evmSigner();
+    const base = { ...jarBody("acme", wallet.address), burn: coin };
+    await s.call("POST", "/api/jars", { jar: base, proofs: [await prove(wallet, "create", base)] });
+    const put = async (jar: Record<string, unknown>) => (await s!.call("PUT", "/api/jars/acme", { jar, proofs: [await prove(wallet, "edit", jar as never)] })).body;
+
+    expect((await put({ ...base, coin })).walletsChangedAt).toBeNull();
+    s.clock.advance(1_000);
+    const moved = await put({ ...base, burn: undefined, coin: { chain: "base", token: OTHER } });
+    expect(moved).toMatchObject({ coin: { chain: "base", token: OTHER } });
+    expect(moved.walletsChangedAt).toBe(s.clock.now().toISOString());
+    s.clock.advance(1_000);
+    const gone = await put({ ...base, burn: undefined });
+    expect(gone.coin).toBeUndefined();
+    expect(gone).toMatchObject({ tipsAllowed: true, walletsChangedAt: s.clock.now().toISOString() });
+  });
+
+  it("is found by its coin, the owner's first", async () => {
+    const r = fakeRegistry();
+    s = await setup({ ownerRegistry: r.registry });
+    const wallet = evmSigner();
+    const mine = { ...jarBody("mine", wallet.address), coin };
+    await s.call("POST", "/api/jars", { jar: mine, proofs: [await prove(wallet, "create", mine)] });
+    s.clock.advance(1_000);
+    await coinJar("burner", { burn: coin });
+    r.known.set(`base:${TOKEN}`, owns(wallet.address));
+    const { jars } = (await s.call("GET", `/api/jars?token=base:${TOKEN}`)).body;
+    expect(jars.map((j: { slug: string }) => j.slug)).toEqual(["mine", "burner"]);
+    expect(jars[0]).toMatchObject({ coin, tipsAllowed: true });
+    expect(jars[1]).toMatchObject({ tipsAllowed: false });
+  });
+});
+
 describe("from another allowed site", () => {
   const OTHER_SITE = "https://memewar.zone";
 

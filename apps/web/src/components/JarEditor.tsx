@@ -7,15 +7,18 @@ import {
   CHAIN_KEYS,
   EVM_CHAIN_KEYS,
   isReservedSlug,
+  jarCoin,
   networkInfo,
   parseJar,
   parseJarBurn,
+  parseJarCoin,
   SLUG_RE,
   slugify,
   type ChainKey,
   type EvmChainKey,
   type Jar,
   type JarBurn,
+  type JarCoin,
   type ProofKind,
   walletsIntent,
 } from "@tipjar/core";
@@ -63,6 +66,10 @@ export function JarEditor(props: Props) {
   const [burnChain, setBurnChain] = useState<ChainKey>(initial?.burn?.chain ?? "solana");
   const [burnToken, setBurnToken] = useState(initial?.burn?.token ?? "");
   const [tipsOff, setTipsOff] = useState(!!initial?.burn?.tipsOff);
+  // The coin the jar is for. With Buy & burn on, that token is the coin.
+  const [coinOn, setCoinOn] = useState(!!initial?.coin);
+  const [coinChain, setCoinChain] = useState<ChainKey>(initial?.coin?.chain ?? "solana");
+  const [coinToken, setCoinToken] = useState(initial?.coin?.token ?? "");
   const [proofs, setProofs] = useState<SignedProof[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -123,6 +130,15 @@ export function JarEditor(props: Props) {
       burnError = burnToken.trim() ? (e as Error).message : "Paste the token's address";
     }
   }
+  // A jar that named its coin keeps doing so, following the Buy & burn token while that is on.
+  const coinInput = burnOn ? (initial?.coin ? { chain: burnChain, token: burnToken } : undefined) : coinOn ? { chain: coinChain, token: coinToken } : undefined;
+  let coin: JarCoin | undefined;
+  let coinError: string | null = null;
+  try {
+    coin = parseJarCoin(coinInput);
+  } catch (e) {
+    coinError = coinInput?.token.trim() ? (e as Error).message : "Paste the coin's address";
+  }
   const burnInfo = useQuery({
     queryKey: ["token", burn?.chain, burn?.token],
     queryFn: () => getTokenInfo(burn!.chain, burn!.token),
@@ -130,7 +146,7 @@ export function JarEditor(props: Props) {
     staleTime: 5 * 60_000,
     retry: false,
   });
-  const intentNow = walletsIntent(newWallets, burn);
+  const intentNow = walletsIntent(newWallets, burn, coin);
   // A signature names the wallets it was made for; after any wallet or network change it no longer counts.
   const valid = (p: SignedProof) => p.slug === slug && p.intent === intentNow;
   const proofFor = (kind: ProofKind, address: string) => proofs.find((p) => p.kind === kind && p.address === address && valid(p));
@@ -143,7 +159,8 @@ export function JarEditor(props: Props) {
       if (kind === "solana" && sol.publicKey?.toBase58() !== address) throw new Error(`Switch your Solana wallet to ${short(address)} to sign`);
       if (!hasWallet) throw new Error("Add a receiving wallet first");
       if (burnOn && !burn) throw new Error(burnError ?? "Fix the Buy & burn token first");
-      const ch = await createChallenge({ kind, address, action: props.mode, slug, wallets: newWallets, burn, evmChainId: evm.chainId });
+      if (coinInput && !coin) throw new Error(coinError ?? "Fix the coin first");
+      const ch = await createChallenge({ kind, address, action: props.mode, slug, wallets: newWallets, burn, coin, evmChainId: evm.chainId });
       let signature: string;
       if (kind === "evm") {
         signature = await signMessageAsync({ message: ch.message, account: address as `0x${string}` });
@@ -171,6 +188,7 @@ export function JarEditor(props: Props) {
         ...(solWallet ? { solana: solWallet } : {}),
       },
       ...(burnOn ? { burn: { chain: burnChain, token: burnToken, tipsOff } } : {}),
+      ...(coinInput ? { coin: coinInput } : {}),
     });
   }
 
@@ -211,8 +229,12 @@ export function JarEditor(props: Props) {
           <h1>Your jar is live</h1>
           <p>
             Share the link, or put the badge in your README and the button on your site.{" "}
-            {!created.burn
+            {!jarCoin(created)
               ? `Anyone can buy ${created.name} a beer from $1.`
+              : !created.burn
+                ? created.tipsAllowed
+                  ? `Anyone can buy ${created.name} a beer from $1.`
+                  : "Beers open once the coin's launchpad confirms the owner."
               : created.tipsAllowed
                 ? `Anyone can buy ${created.name} a beer from $1, or buy your token and burn it.`
                 : created.burn.tipsOff
@@ -402,8 +424,38 @@ export function JarEditor(props: Props) {
           </div>
         )}
 
-        {staleSignature && <div className="hint">You changed the wallets or the Buy & burn token after signing. Sign again: the message names them.</div>}
+        {staleSignature && <div className="hint">You changed the wallets or the coin after signing. Sign again: the message names them.</div>}
       </div>
+
+      {!burnOn && (
+        <div className="card">
+          <h2>Coin (optional)</h2>
+          <p className="muted small">
+            If this jar is for a coin, name it here. Beers then open only once the coin's launchpad confirms that a wallet on this
+            jar owns it.
+          </p>
+          <label className="check-row">
+            <input type="checkbox" checked={coinOn} onChange={(e) => setCoinOn(e.target.checked)} /> This jar is for a coin
+          </label>
+          {coinOn && (
+            <>
+              <div className="label">Network of the coin</div>
+              <div className="chips">
+                {CHAIN_KEYS.map((c) => (
+                  <button key={c} className={`chip ${coinChain === c ? "on" : ""}`} aria-pressed={coinChain === c} onClick={() => setCoinChain(c)}>
+                    {networkInfo(c, NETWORK).name}
+                  </button>
+                ))}
+              </div>
+              <label className="field">
+                <span>Coin address</span>
+                <input value={coinToken} onChange={(e) => setCoinToken(e.target.value)} placeholder={coinChain === "solana" ? "Mint address" : "0x…"} spellCheck={false} />
+              </label>
+              {coinError && coinToken.trim() && <div className="hint error">{coinError}</div>}
+            </>
+          )}
+        </div>
+      )}
 
       <div className="card">
         <h2>Buy & burn (optional)</h2>

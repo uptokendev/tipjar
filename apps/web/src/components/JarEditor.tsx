@@ -66,10 +66,12 @@ export function JarEditor(props: Props) {
   const [burnChain, setBurnChain] = useState<ChainKey>(initial?.burn?.chain ?? "solana");
   const [burnToken, setBurnToken] = useState(initial?.burn?.token ?? "");
   const [tipsOff, setTipsOff] = useState(!!initial?.burn?.tipsOff);
-  // The coin the jar is for. With Buy & burn on, that token is the coin.
-  const [coinOn, setCoinOn] = useState(!!initial?.coin);
-  const [coinChain, setCoinChain] = useState<ChainKey>(initial?.coin?.chain ?? "solana");
-  const [coinToken, setCoinToken] = useState(initial?.coin?.token ?? "");
+  // The coin the jar is for. With Buy & burn on, that token is the coin. A jar saved with only a
+  // Buy & burn token (before `coin` existed) has that token as its coin too.
+  const initialCoin = initial ? jarCoin(initial) : undefined;
+  const [coinOn, setCoinOn] = useState(!!initialCoin);
+  const [coinChain, setCoinChain] = useState<ChainKey>(initialCoin?.chain ?? "solana");
+  const [coinToken, setCoinToken] = useState(initialCoin?.token ?? "");
   const [proofs, setProofs] = useState<SignedProof[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -130,8 +132,9 @@ export function JarEditor(props: Props) {
       burnError = burnToken.trim() ? (e as Error).message : "Paste the token's address";
     }
   }
-  // A jar that named its coin keeps doing so, following the Buy & burn token while that is on.
-  const coinInput = burnOn ? (initial?.coin ? { chain: burnChain, token: burnToken } : undefined) : coinOn ? { chain: coinChain, token: coinToken } : undefined;
+  // With Buy & burn on, its token is the jar's coin and is saved as such, so turning Buy & burn
+  // off later keeps the coin (and beers stay closed until its owner is confirmed).
+  const coinInput = burnOn ? { chain: burnChain, token: burnToken } : coinOn ? { chain: coinChain, token: coinToken } : undefined;
   let coin: JarCoin | undefined;
   let coinError: string | null = null;
   try {

@@ -2,7 +2,9 @@ import { type Jar } from "@tipjar/core";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, type ReactNode } from "react";
 import { getJar } from "./api";
+import { Beer } from "./components/Beer";
 import { JarEditor } from "./components/JarEditor";
+import { ShareJar } from "./components/ShareJar";
 import { NETWORK, REPO_URL } from "./config";
 import { previewJar } from "./jars";
 import { Home } from "./pages/Home";
@@ -14,6 +16,7 @@ type Route =
   | { kind: "preview"; jar: Jar }
   | { kind: "jar"; slug: string }
   | { kind: "edit"; slug: string }
+  | { kind: "share"; slug: string }
   | { kind: "missing"; reason: string };
 
 function route(): Route {
@@ -30,12 +33,13 @@ function route(): Route {
   const parts = path.slice(1).split("/").map((p) => decodeURIComponent(p).toLowerCase());
   if (parts.length === 1) return { kind: "jar", slug: parts[0]! };
   if (parts.length === 2 && parts[1] === "edit") return { kind: "edit", slug: parts[0]! };
+  if (parts.length === 2 && parts[1] === "share") return { kind: "share", slug: parts[0]! };
   return { kind: "missing", reason: "This page does not exist." };
 }
 
 function Missing({ reason }: { reason: string }) {
   return (
-    <div className="card">
+    <div className="card narrow">
       <h1>Jar not found</h1>
       <p className="muted">{reason}</p>
       <a href="/">Back to the start</a>
@@ -45,8 +49,8 @@ function Missing({ reason }: { reason: string }) {
 
 function LoadJar({ slug, children }: { slug: string; children: (jar: NonNullable<Awaited<ReturnType<typeof getJar>>>) => ReactNode }) {
   const q = useQuery({ queryKey: ["jar", slug], queryFn: () => getJar(slug), retry: 1 });
-  if (q.isLoading) return <div className="card muted">Loading…</div>;
-  if (q.error) return <div className="card hint error">{(q.error as Error).message}</div>;
+  if (q.isLoading) return <div className="card narrow muted">Loading…</div>;
+  if (q.error) return <div className="card narrow hint error">{(q.error as Error).message}</div>;
   if (!q.data) return <Missing reason={`There is no jar called "${slug}".`} />;
   return <>{children(q.data)}</>;
 }
@@ -57,17 +61,42 @@ export function App() {
   const embed = new URLSearchParams(window.location.search).has("embed");
   return (
     <div className={`shell${embed ? " embed" : ""}`}>
-      {NETWORK === "testnet" && <div className="testnet-bar">Testnet. Tips here use test coins with no value.</div>}
+      {NETWORK === "testnet" && <div className="testnet-bar">Testnet. Beers here are paid with test coins with no value.</div>}
+      {!embed && (
+        <header className="site-header">
+          <a className="brand" href="/">
+            <Beer size={32} />
+            <span>Buy me a beer</span>
+          </a>
+          <a className="button make-own" href="/new">
+            Make your own jar
+          </a>
+        </header>
+      )}
       <main className="main">
         {r.kind === "home" && <Home />}
         {r.kind === "new" && <JarEditor mode="create" />}
         {r.kind === "preview" && <JarPage jar={r.jar} />}
         {r.kind === "jar" && <LoadJar slug={r.slug}>{(jar) => <JarPage jar={jar} walletsChangedAt={jar.walletsChangedAt} verified={jar.verified} burnProven={jar.burnProven} />}</LoadJar>}
         {r.kind === "edit" && <LoadJar slug={r.slug}>{(jar) => <JarEditor mode="edit" jar={jar} />}</LoadJar>}
+        {r.kind === "share" && (
+          <LoadJar slug={r.slug}>
+            {(jar) => (
+              <>
+                <div className="page-intro">
+                  <h1>Share your jar</h1>
+                  <p>One link for posts and Spaces, a button for your website, a badge for your README.</p>
+                  <a href={`/${jar.slug}`}>Back to {jar.name}</a>
+                </div>
+                <ShareJar jar={jar} />
+              </>
+            )}
+          </LoadJar>
+        )}
         {r.kind === "missing" && <Missing reason={r.reason} />}
       </main>
       <footer className={embed ? "footer footer-embed" : "footer"}>
-        <span>Tips go straight from your wallet to the project's wallet. This site never holds funds.</span>
+        <span>Beers go straight from your wallet to the project's wallet. This site never holds money.</span>
         <span>
           <a href={REPO_URL} target="_blank" rel="noreferrer">Open source</a> · by MemeWarzone
         </span>

@@ -39,7 +39,7 @@ export function TipMessages({ jar }: { jar: PublicJar }) {
     setBusy(tipId);
     try {
       const kind = evmSigner ? "evm" : solSigner ? "solana" : null;
-      if (!kind) throw new Error("Connect a wallet that is on this jar to change its tips");
+      if (!kind) throw new Error("Connect a wallet that is on this jar to change its beers");
       const address = (kind === "evm" ? evmSigner : solSigner)!;
       const action = state === "visible" ? "show" : state === "hidden" ? "hide" : "remove";
       const ch = await createChallenge({ kind, address, action, slug: jar.slug, tipId, evmChainId: evm.chainId });
@@ -61,9 +61,9 @@ export function TipMessages({ jar }: { jar: PublicJar }) {
   const busyText = "Sign in your wallet…";
   return (
     <div className="card">
-      <h2>Tips on your jar</h2>
+      <h2>Beers on your jar</h2>
       <p className="muted small">
-        Hide a message you do not want on your jar; the tip still counts. Remove a transfer that was not a tip; it leaves the
+        Hide a message you do not want on your jar; the beer still counts. Remove a transfer that was not a beer; it leaves the
         list and the total. Each change is one free signature.
       </p>
       <ul className="tip-list">
@@ -85,7 +85,7 @@ export function TipMessages({ jar }: { jar: PublicJar }) {
                     </button>
                   )}
                   <button className="link" disabled={!!busy} onClick={() => change(t.id, "removed")}>
-                    Remove this tip
+                    Remove this beer
                   </button>
                 </>
               )}
@@ -98,7 +98,7 @@ export function TipMessages({ jar }: { jar: PublicJar }) {
           {q.isFetchingNextPage ? "Loading…" : "Show more"}
         </button>
       )}
-      {!evmSigner && !solSigner && <div className="hint">Connect a wallet that is on this jar to change its tips.</div>}
+      {!evmSigner && !solSigner && <div className="hint">Connect a wallet that is on this jar to change its beers.</div>}
       {error && <div className="hint error">{error}</div>}
     </div>
   );

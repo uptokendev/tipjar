@@ -1,9 +1,11 @@
 import { explorerAddressUrl, jarChains, networkInfo, type Jar } from "@tipjar/core";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Beer } from "../components/Beer";
 import { BurnForm } from "../components/BurnForm";
-import type { PublicVerification } from "../api";
+import { getTokenInfo, type PublicVerification } from "../api";
 import { NETWORK } from "../config";
-import { TipFeed } from "../components/TipFeed";
+import { compactUnits, dollars, TipFeed, useTips } from "../components/TipFeed";
 import { TipForm } from "../components/TipForm";
 
 const initials = (name: string) =>
@@ -15,105 +17,160 @@ const initials = (name: string) =>
 
 const DAY = 86_400_000;
 
+/** What the jar has received so far, from the same list the feed shows. */
+function Totals({ jar }: { jar: Jar }) {
+  const q = useTips(jar.slug);
+  const first = q.data?.pages[0];
+  const burned = first?.burned;
+  const hasBurns = !!burned && burned.count > 0;
+  // The same token lookup the Buy & burn form uses.
+  const token = useQuery({
+    queryKey: ["token", jar.burn?.chain, jar.burn?.token],
+    queryFn: () => getTokenInfo(jar.burn!.chain, jar.burn!.token),
+    enabled: !!jar.burn && hasBurns,
+    staleTime: 5 * 60_000,
+  });
+  if (!first) return null;
+  const { total } = first;
+  const burnMeta = q.data!.pages.flatMap((p) => p.tips).find((t) => t.burn)?.burn;
+  return (
+    <div className="totals">
+      <Beer size={84} level={total.count > 0 || hasBurns ? 1 : 0.1} />
+      <div>
+        {total.count > 0 ? (
+          <>
+            <div>
+              <span className="total-amount">{dollars(BigInt(total.usdCents))}</span> in beers
+            </div>
+            <div>
+              from {total.count.toLocaleString("en-US")} {total.count === 1 ? "beer" : "beers"}
+            </div>
+          </>
+        ) : (
+          <div>No beers yet.</div>
+        )}
+        {hasBurns && (
+          <div>
+            {compactUnits(burned.amount, token.data?.decimals ?? burnMeta?.decimals ?? null)} {token.data?.symbol ?? burnMeta?.symbol ?? "tokens"} bought and burned
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function JarPage({ jar, walletsChangedAt, verified, burnProven }: { jar: Jar; walletsChangedAt?: string | null; verified?: PublicVerification[]; burnProven?: boolean }) {
-  // Founder 2026-12-29: two buttons, "Tip the team" and "Buy & burn"; a jar can switch plain tips off.
-  const [mode, setMode] = useState<"tip" | "burn">(jar.burn?.tipsOff ? "burn" : "tip");
+  // Founder 2026-12-29: two buttons, "Buy a beer" and "Buy & burn"; a jar can switch plain tips off.
+  // ?mode=burn (website buttons in burn mode) opens on the Buy & burn tab.
+  const [mode, setMode] = useState<"tip" | "burn">(() =>
+    jar.burn && (jar.burn.tipsOff || new URLSearchParams(window.location.search).get("mode") === "burn") ? "burn" : "tip",
+  );
   const changedDaysAgo = walletsChangedAt ? Math.floor((Date.now() - new Date(walletsChangedAt).getTime()) / DAY) : null;
   const links = Object.entries(jar.links ?? {}).filter(([, v]) => v) as [string, string][];
   const chains = jarChains(jar);
   return (
-    <>
-      <div className="card jar-head">
-        {jar.logoUrl ? <img className="logo" src={jar.logoUrl} alt="" /> : <div className="logo logo-fallback">{initials(jar.name)}</div>}
-        <div>
-          <h1>{jar.name}</h1>
-          {jar.description && <p className="muted">{jar.description}</p>}
-          {links.length > 0 && (
-            <div className="links">
-              {links.map(([k, v]) => (
-                <a key={k} href={v} target="_blank" rel="noreferrer noopener">
-                  {k === "x" ? "X" : k === "github" ? "GitHub" : "Website"}
-                </a>
-              ))}
+    <div className="jar-page">
+      <div className="card shadow jar-head">
+        <div className="jar-title">
+          {jar.logoUrl ? <img className="logo" src={jar.logoUrl} alt="" /> : <div className="logo logo-fallback" aria-hidden="true">{initials(jar.name)}</div>}
+          <div>
+            <h1>Buy {jar.name} a beer</h1>
+            {jar.slug === "preview" ? (
+              <p className="warn">Preview jar built from a link. Not registered.</p>
+            ) : (
+              <div className="verified-row">
+                {verified?.length ? (
+                  verified.map((v) => (
+                    <a key={v.kind} className="pill pill-ok" href={v.url} target="_blank" rel="noreferrer noopener" title={`${v.label} lists this jar and its wallets in its tipjar.json file`}>
+                      ✓ Verified {v.label}
+                    </a>
+                  ))
+                ) : (
+                  <span className="pill pill-plain" title="No website or GitHub repo has confirmed this jar yet">
+                    Unverified
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+        {jar.description && <p className="description">{jar.description}</p>}
+        {links.length > 0 && (
+          <div className="links">
+            {links.map(([k, v]) => (
+              <a key={k} href={v} target="_blank" rel="noreferrer noopener">
+                {k === "x" ? "X" : k === "github" ? "GitHub" : "Website"}
+              </a>
+            ))}
+          </div>
+        )}
+        {jar.slug !== "preview" && <Totals jar={jar} />}
+      </div>
+      <div className="jar-buy">
+        {changedDaysAgo !== null && changedDaysAgo < 7 && (
+          <div className="card warn-card">
+            The receiving wallets{jar.burn ? " or the Buy & burn token" : ""} of this jar changed{" "}
+            {changedDaysAgo === 0 ? "today" : changedDaysAgo === 1 ? "yesterday" : `${changedDaysAgo} days ago`}. If you know the project, check the
+            address below with them before you buy a beer.
+          </div>
+        )}
+        <div className={`card buy-card${jar.burn && !jar.burn.tipsOff ? " has-tabs" : ""}`}>
+          {jar.burn && !jar.burn.tipsOff && (
+            <div className="mode-switch">
+              <button type="button" aria-pressed={mode === "tip"} onClick={() => setMode("tip")}>
+                Buy a beer
+              </button>
+              <button type="button" aria-pressed={mode === "burn"} onClick={() => setMode("burn")}>
+                Buy & burn
+              </button>
             </div>
           )}
-          {jar.slug === "preview" ? (
-            <p className="warn">Preview jar built from a link. Not registered.</p>
+          {mode === "burn" && jar.burn ? (
+            <BurnForm slug={jar.slug} burn={jar.burn} proven={!!burnProven} jarName={jar.name} />
           ) : (
-            <div className="verified-row">
-              {verified?.length ? (
-                verified.map((v) => (
-                  <a key={v.kind} className="pill pill-ok" href={v.url} target="_blank" rel="noreferrer noopener" title={`${v.label} lists this jar and its wallets in its tipjar.json file`}>
-                    ✓ Verified {v.label}
-                  </a>
-                ))
-              ) : (
-                <span className="pill pill-plain" title="No website or GitHub repo has confirmed this jar yet">
-                  Unverified
-                </span>
-              )}
+            chains.length > 0 && <TipForm jar={jar} chains={chains} />
+          )}
+        </div>
+      </div>
+      <div className="jar-rest">
+        {jar.slug !== "preview" && <TipFeed slug={jar.slug} />}
+        <div className="card small muted wallets">
+          <div>Wallets of this jar:</div>
+          {jar.slug !== "preview" && !verified?.length && (
+            <div>This jar is not linked to a website or GitHub repo yet. If you know the project, check these addresses with them before you buy a beer.</div>
+          )}
+          {jar.wallets.solana && (
+            <div>
+              Solana:{" "}
+              <a href={explorerAddressUrl("solana", NETWORK, jar.wallets.solana.address)} target="_blank" rel="noreferrer" className="mono">
+                {jar.wallets.solana.address}
+              </a>
+            </div>
+          )}
+          {jar.burn && (
+            <div>
+              Buy & burn token on {networkInfo(jar.burn.chain, NETWORK).name}:{" "}
+              <a href={explorerAddressUrl(jar.burn.chain, NETWORK, jar.burn.token)} target="_blank" rel="noreferrer" className="mono">
+                {jar.burn.token}
+              </a>
+            </div>
+          )}
+          {jar.wallets.evm && (
+            <div>
+              EVM:{" "}
+              <a href={explorerAddressUrl(jar.wallets.evm.chains[0]!, NETWORK, jar.wallets.evm.address)} target="_blank" rel="noreferrer" className="mono">
+                {jar.wallets.evm.address}
+              </a>
+            </div>
+          )}
+          {jar.slug !== "preview" && (
+            <div className="edit-link">
+              <a href={`/${jar.slug}/edit`}>Your jar? Change it</a>
+              <a href={`/${jar.slug}/share`}>Share your jar</a>
             </div>
           )}
         </div>
       </div>
-      {changedDaysAgo !== null && changedDaysAgo < 7 && (
-        <div className="card warn-card">
-          The receiving wallets{jar.burn ? " or the Buy & burn token" : ""} of this jar changed{" "}
-          {changedDaysAgo === 0 ? "today" : changedDaysAgo === 1 ? "yesterday" : `${changedDaysAgo} days ago`}. If you know the project, check the
-          address below with them before you tip.
-        </div>
-      )}
-      {jar.burn && !jar.burn.tipsOff && (
-        <div className="mode-switch">
-          <button className={`button ${mode === "tip" ? "primary" : "secondary"}`} onClick={() => setMode("tip")}>
-            Tip the team
-          </button>
-          <button className={`button ${mode === "burn" ? "primary" : "secondary"}`} onClick={() => setMode("burn")}>
-            Buy & burn
-          </button>
-        </div>
-      )}
-      {mode === "burn" && jar.burn ? (
-        <BurnForm slug={jar.slug} burn={jar.burn} proven={!!burnProven} jarName={jar.name} />
-      ) : (
-        chains.length > 0 && <TipForm jar={jar} chains={chains} />
-      )}
-      {jar.slug !== "preview" && <TipFeed slug={jar.slug} />}
-      <div className="card small muted">
-        <div>Wallets of this jar:</div>
-        {jar.slug !== "preview" && !verified?.length && (
-          <div>This jar is not linked to a website or GitHub repo yet. If you know the project, check these addresses with them before you tip.</div>
-        )}
-        {jar.wallets.solana && (
-          <div>
-            Solana:{" "}
-            <a href={explorerAddressUrl("solana", NETWORK, jar.wallets.solana.address)} target="_blank" rel="noreferrer" className="mono">
-              {jar.wallets.solana.address}
-            </a>
-          </div>
-        )}
-        {jar.burn && (
-          <div>
-            Buy & burn token on {networkInfo(jar.burn.chain, NETWORK).name}:{" "}
-            <a href={explorerAddressUrl(jar.burn.chain, NETWORK, jar.burn.token)} target="_blank" rel="noreferrer" className="mono">
-              {jar.burn.token}
-            </a>
-          </div>
-        )}
-        {jar.wallets.evm && (
-          <div>
-            EVM:{" "}
-            <a href={explorerAddressUrl(jar.wallets.evm.chains[0]!, NETWORK, jar.wallets.evm.address)} target="_blank" rel="noreferrer" className="mono">
-              {jar.wallets.evm.address}
-            </a>
-          </div>
-        )}
-        {jar.slug !== "preview" && (
-          <div className="edit-link">
-            <a href={`/${jar.slug}/edit`}>Your jar? Change it</a>
-          </div>
-        )}
-      </div>
-    </>
+    </div>
   );
 }

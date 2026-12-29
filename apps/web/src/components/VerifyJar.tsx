@@ -58,7 +58,7 @@ export function VerifyJar({ jar }: { jar: PublicJar }) {
     <div className="card">
       <h2>Verify your jar</h2>
       <p className="muted small">
-        Show tippers that this jar belongs to your website or GitHub. Publish this file in one of the places below, then press
+        Show visitors that this jar belongs to your website or GitHub. Publish this file in one of the places below, then press
         Check. The jar page then shows "Verified" with your site or repo name.
       </p>
       <CopyRow multiline rows={jar.wallets.evm && jar.wallets.solana ? 12 : 10} value={jarFileFor(jar)} />
@@ -70,7 +70,7 @@ export function VerifyJar({ jar }: { jar: PublicJar }) {
         <Place key={p.kind} place={p} />
       ))}
       {places.length > 0 && (
-        <button className="button secondary" disabled={check.isPending} onClick={() => check.mutate()}>
+        <button className="button amber" disabled={check.isPending} onClick={() => check.mutate()}>
           {check.isPending ? "Checking…" : "Check"}
         </button>
       )}

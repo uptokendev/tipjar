@@ -2,6 +2,7 @@
 import { formatCents, formatUnits, networkInfo } from "@tipjar/core";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { Beer } from "./Beer";
 import { getTips, type PublicTip } from "../api";
 import { NETWORK } from "../config";
 
@@ -15,6 +16,27 @@ export function compactUnits(units: string | bigint, decimals: number | null): s
     if (whole >= v) return `${(whole / v).toFixed(whole / v >= 100 ? 0 : 1).replace(/\.0$/, "")}${s}`;
   }
   return whole.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
+/** "$5" for whole amounts, "$5.50" otherwise. */
+export const dollars = (cents: bigint) => formatCents(cents).replace(/\.00$/, "");
+
+/** "a $5 beer", "an $8 beer". */
+export function aDollars(cents: bigint) {
+  const d = dollars(cents);
+  return `${/^\$(8|(11|18)(?=$|\.|,\d{3}))/.test(d) ? "an" : "a"} ${d}`;
+}
+
+/** The jar's recorded beers, shared by the totals and the feed (one query). */
+export function useTips(slug: string) {
+  return useInfiniteQuery({
+    queryKey: ["tips", slug],
+    queryFn: ({ pageParam }) => getTips(slug, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.next,
+    refetchInterval: 30_000,
+    enabled: slug !== "preview",
+  });
 }
 
 export function timeAgo(iso: string, now = Date.now()): string {
@@ -31,73 +53,52 @@ export function timeAgo(iso: string, now = Date.now()): string {
 
 export function TipItem({ tip, children }: { tip: PublicTip; children?: ReactNode }) {
   const who = tip.name ?? (tip.from ? short(tip.from) : "Someone");
+  const burn = tip.kind === "burn" && tip.burn ? tip.burn : null;
+  const amount = tip.usdCents !== null ? dollars(BigInt(tip.usdCents)) : "";
   return (
     <li className="tip">
-      <div className="row">
-        {tip.kind === "burn" && tip.burn ? (
-          <span>
-            <strong>{who}</strong> burned {compactUnits(tip.burn.amount, tip.burn.decimals)} {tip.burn.symbol ?? "tokens"}
-            <span className="muted small">
-              {" "}
-              for {tip.usdCents !== null ? formatCents(BigInt(tip.usdCents)) : ""} in {tip.symbol} on {networkInfo(tip.chain, NETWORK).name}
-            </span>
-          </span>
+      <span className={`tip-icon${burn ? " burn" : ""}`} aria-hidden="true">
+        {burn ? (
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#8A2A00" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-3.5 2-5 1 1.5 2 2 3 1.5C11.5 7 12 5 12 3z" />
+          </svg>
         ) : (
-          <span>
-            <strong>{who}</strong> tipped {tip.usdCents !== null ? formatCents(BigInt(tip.usdCents)) : ""}
-            <span className="muted small">
-              {" "}
-              in {tip.symbol} on {networkInfo(tip.chain, NETWORK).name}
-            </span>
-          </span>
+          <Beer size={24} />
         )}
-        <a className="muted small" href={tip.txUrl} target="_blank" rel="noreferrer">
-          {timeAgo(tip.time)}
-        </a>
+      </span>
+      <div className="tip-body">
+        <div>
+          <strong>{who}</strong>{" "}
+          {burn
+            ? `burned ${compactUnits(burn.amount, burn.decimals)} ${burn.symbol ?? "tokens"}`
+            : tip.usdCents !== null && tip.usdCents >= 2000
+              ? "bought a round"
+              : "bought a beer"}{" "}
+          <span className="muted">
+            · {amount} in {tip.symbol} on {networkInfo(tip.chain, NETWORK).name}
+          </span>
+        </div>
+        {tip.message && <div className="tip-message">{tip.message}</div>}
+        {tip.hidden && <div className="muted small">Message hidden by the project</div>}
+        {children}
       </div>
-      {tip.message && <div className="tip-message">{tip.message}</div>}
-      {tip.hidden && <div className="muted small">Message hidden by the project</div>}
-      {children}
+      <a className="tip-time" href={tip.txUrl} target="_blank" rel="noreferrer">
+        {timeAgo(tip.time)}
+      </a>
     </li>
   );
 }
 
 export function TipFeed({ slug }: { slug: string }) {
-  const q = useInfiniteQuery({
-    queryKey: ["tips", slug],
-    queryFn: ({ pageParam }) => getTips(slug, pageParam),
-    initialPageParam: null as string | null,
-    getNextPageParam: (page) => page.next,
-    refetchInterval: 30_000,
-  });
+  const q = useTips(slug);
   if (q.isLoading || q.error || !q.data) return null;
-  const total = q.data.pages[0]!.total;
-  const burned = q.data.pages[0]!.burned;
   const tips = q.data.pages.flatMap((p) => p.tips);
-  const burnMeta = tips.find((t) => t.burn)?.burn;
   return (
     <div className="card">
-      <h2>Tips</h2>
-      {total.count === 0 && !burned?.count ? (
-        <p className="muted">No tips yet.</p>
+      <h2>Recent beers</h2>
+      {tips.length === 0 ? (
+        <p className="muted">No beers yet.</p>
       ) : (
-        <>
-          {total.count > 0 && (
-            <p>
-              <strong>{formatCents(BigInt(total.usdCents))}</strong> from {total.count} {total.count === 1 ? "tip" : "tips"}
-            </p>
-          )}
-          {burned && burned.count > 0 && (
-            <p>
-              <strong>{compactUnits(burned.amount, burnMeta?.decimals ?? null)} {burnMeta?.symbol ?? "tokens"} burned</strong>{" "}
-              <span className="muted">
-                ({formatCents(BigInt(burned.usdCents))} in {burned.count} {burned.count === 1 ? "buy" : "buys"})
-              </span>
-            </p>
-          )}
-        </>
-      )}
-      {tips.length > 0 && (
         <ul className="tip-list">
           {tips.map((t) => (
             <TipItem key={t.id} tip={t} />

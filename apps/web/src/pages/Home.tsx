@@ -1,7 +1,10 @@
-import { CHAIN_KEYS, networkInfo } from "@tipjar/core";
+import { networkInfo, type ChainKey } from "@tipjar/core";
 import { useState } from "react";
+import { Beer } from "../components/Beer";
 import { NETWORK } from "../config";
 import { PREVIEW_ENABLED } from "../jars";
+
+const CHAIN_ORDER: ChainKey[] = ["solana", "bnb", "robinhood", "ethereum", "base", "arbitrum"];
 
 export function Home() {
   const [evm, setEvm] = useState("");
@@ -17,16 +20,37 @@ export function Home() {
   };
 
   return (
-    <>
-      <div className="card">
-        <h1>Tip Jar</h1>
-        <p>
-          Tip a project from $1. Pay with USDC, USDT or the chain's own coin on{" "}
-          {CHAIN_KEYS.map((k) => networkInfo(k, NETWORK).name).join(", ")}.
-        </p>
-        <p className="muted">
-          A tip is one transfer from your wallet to the project's wallet. No sign-up, no fee, and this site never holds the money.
-        </p>
+    <div className="home">
+      <section className="hero">
+        <div>
+          <h1>Buy me a beer</h1>
+          <p className="lead">
+            Buy a project a beer from $1 on {CHAIN_ORDER.map((k) => networkInfo(k, NETWORK).name).join(", ")}. It goes straight to the project's wallet.
+          </p>
+          <a className="button primary big" href="/new">
+            Make your own jar
+          </a>
+        </div>
+        <div className="hero-mug">
+          <Beer size={240} />
+        </div>
+      </section>
+
+      <div className="home-cards">
+        <div className="card">
+          <h2>How it works</h2>
+          <p>
+            A beer is one transfer from your wallet to the project's wallet, in USDC, USDT or the chain's own coin. No sign-up, no fee, and this site
+            never holds the money.
+          </p>
+        </div>
+        <div className="card">
+          <h2>Add your project</h2>
+          <p>
+            Pick a name, add the wallets that receive beers, and sign once with each wallet to prove it is yours. Signing is free. You get a link like{" "}
+            <code>{window.location.host}/your-project</code>.
+          </p>
+        </div>
       </div>
 
       {PREVIEW_ENABLED && (
@@ -45,22 +69,11 @@ export function Home() {
             <span>Solana address (Devnet)</span>
             <input value={sol} onChange={(e) => setSol(e.target.value)} placeholder="Solana address" spellCheck={false} />
           </label>
-          <a className={`button ${evm.trim() || sol.trim() ? "" : "disabled"}`} href={evm.trim() || sol.trim() ? previewHref() : undefined}>
+          <a className={`button amber ${evm.trim() || sol.trim() ? "" : "disabled"}`} href={evm.trim() || sol.trim() ? previewHref() : undefined}>
             Open preview jar
           </a>
         </div>
       )}
-
-      <div className="card">
-        <h2>Add your project</h2>
-        <p className="muted">
-          Pick a name, add the wallets that receive tips, and sign once with each wallet to prove it is yours. Signing is free.
-          You get a link like <code>{window.location.host}/your-project</code>.
-        </p>
-        <a className="button primary" href="/new">
-          Create a tip jar
-        </a>
-      </div>
-    </>
+    </div>
   );
 }

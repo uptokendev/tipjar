@@ -142,7 +142,26 @@ export function createShare(deps: ShareDeps): ShareService {
     ].join("\n    ");
   }
 
+  // Drawing a card takes most of a second of CPU and a logo download: two at a time, the rest wait.
+  let drawing = 0;
+  const waiting: (() => void)[] = [];
+  async function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
+    if (drawing >= 2) await new Promise<void>((go) => waiting.push(go)); // the slot is handed over
+    else drawing++;
+    try {
+      return await job();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else drawing--;
+    }
+  }
+
   async function render(card: ShareInfo): Promise<Uint8Array<ArrayBuffer>> {
+    return oneAtATime(() => draw(card));
+  }
+
+  async function draw(card: ShareInfo): Promise<Uint8Array<ArrayBuffer>> {
     const jar: CardJar = { ...card, logo: card.logoUrl ? await logoDataUri(card.logoUrl, fetchLogo) : null };
     try {
       return await renderPng(jarCardSvg(jar, host));

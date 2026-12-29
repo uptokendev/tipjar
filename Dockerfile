@@ -12,11 +12,13 @@ COPY . .
 ARG VITE_NETWORK=mainnet
 ARG VITE_RPC_PROXY=1
 ARG VITE_WALLETCONNECT_PROJECT_ID=
-# The jar of whoever runs the site, offered after a paid beer. Leave empty to offer nothing.
+# The jar of whoever runs the site, offered after a paid beer once it is verified by VITE_HOST_VERIFIED
+# (a domain, or github.com/org/repo). Leave empty to offer nothing.
 ARG VITE_HOST_JAR=
 ARG VITE_HOST_NAME=
+ARG VITE_HOST_VERIFIED=
 ENV VITE_NETWORK=$VITE_NETWORK VITE_RPC_PROXY=$VITE_RPC_PROXY VITE_WALLETCONNECT_PROJECT_ID=$VITE_WALLETCONNECT_PROJECT_ID \
-    VITE_HOST_JAR=$VITE_HOST_JAR VITE_HOST_NAME=$VITE_HOST_NAME
+    VITE_HOST_JAR=$VITE_HOST_JAR VITE_HOST_NAME=$VITE_HOST_NAME VITE_HOST_VERIFIED=$VITE_HOST_VERIFIED
 RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 
 FROM node:20-bookworm-slim

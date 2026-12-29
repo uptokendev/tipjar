@@ -56,10 +56,13 @@ export const wagmiConfig: Config = createConfig({
 export const REPO_URL = "https://github.com/uptokendev/tipjar";
 
 /**
- * The jar of whoever runs this site (ours: VITE_HOST_JAR=memewarzone, VITE_HOST_NAME=MemeWarzone).
- * Set, the thank-you screen and the footer offer a beer for the site too. Unset, nothing shows.
+ * The jar of whoever runs this site (ours: VITE_HOST_JAR=memewarzone, VITE_HOST_NAME=MemeWarzone,
+ * VITE_HOST_VERIFIED=memewar.zone). The thank-you screen and the footer offer a beer for the site
+ * too, but only while that jar is verified by that website or GitHub repo: a stranger who took the
+ * name first gets no link. Any of the three unset: nothing shows.
  */
 const hostSlug = ((import.meta.env.VITE_HOST_JAR as string | undefined) ?? "").trim().toLowerCase();
-export const HOST_JAR: { slug: string; name: string } | null = SLUG_RE.test(hostSlug)
-  ? { slug: hostSlug, name: ((import.meta.env.VITE_HOST_NAME as string | undefined) ?? "").trim().slice(0, 40) || hostSlug }
-  : null;
+const hostVerified = ((import.meta.env.VITE_HOST_VERIFIED as string | undefined) ?? "").trim().toLowerCase();
+const hostName = ((import.meta.env.VITE_HOST_NAME as string | undefined) ?? "").trim().slice(0, 40);
+export const HOST_JAR: { slug: string; name: string; verified: string } | null =
+  SLUG_RE.test(hostSlug) && hostVerified && hostName ? { slug: hostSlug, name: hostName, verified: hostVerified } : null;

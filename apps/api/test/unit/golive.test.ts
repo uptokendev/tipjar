@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { serveWeb } from "../../src/web.js";
+import { createRpcProxy } from "../../src/rpcproxy.js";
 import { ORIGIN, setup } from "../helpers.js";
 
 describe("RPC for the browser", () => {
@@ -46,6 +47,59 @@ describe("RPC for the browser", () => {
     let last = 0;
     for (let i = 0; i < 301; i++) last = (await rpc("base", { jsonrpc: "2.0", id: 1, method: "eth_chainId" })).status;
     expect(last).toBe(429);
+  });
+
+  it("counts every call of a batch against the limit", async () => {
+    const batch = Array.from({ length: 10 }, (_, i) => ({ jsonrpc: "2.0", id: i, method: "eth_chainId" }));
+    for (let i = 0; i < 30; i++) expect((await rpc("base", batch)).status).toBe(200);
+    expect((await rpc("base", batch)).status).toBe(429);
+  });
+
+  it("answers only this site's pages, with a JSON body", async () => {
+    const body = { jsonrpc: "2.0", id: 1, method: "eth_chainId" };
+    expect((await s.call("POST", "/api/rpc/base", body, { origin: "https://evil.example" })).status).toBe(403);
+    const res = await s.app.request("/api/rpc/base", { method: "POST", headers: { origin: ORIGIN, "content-type": "text/plain" }, body: JSON.stringify(body) });
+    expect(res.status).toBe(415);
+    const none = await s.app.request("/api/rpc/base", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect(none.status).toBe(403);
+    expect(s.rpcForwarded).toHaveLength(0);
+  });
+
+  it("stops at the total limit for all visitors", async () => {
+    const t = await setup({ config: { rpcProxyPerMinute: 60 } });
+    try {
+      const batch = Array.from({ length: 10 }, (_, i) => ({ jsonrpc: "2.0", id: i, method: "eth_chainId" }));
+      for (let i = 0; i < 6; i++) expect((await t.call("POST", "/api/rpc/base", batch)).status).toBe(200);
+      expect((await t.call("POST", "/api/rpc/base", batch, { "x-forwarded-for": "203.0.113.9" })).status).toBe(503);
+    } finally {
+      await t.close();
+    }
+  });
+});
+
+describe("the RPC proxy itself", () => {
+  const ok = { jsonrpc: "2.0", id: 1, method: "eth_chainId" };
+  const proxy = (answer: () => Response) => createRpcProxy({ network: "testnet", overrides: {}, fetch: (async () => answer()) as unknown as typeof fetch });
+
+  it("keeps a provider error an error", async () => {
+    const p = proxy(() => new Response('{"error":"rate limited"}', { status: 429 }));
+    await expect(p.forward("base", ok)).rejects.toMatchObject({ status: 502, message: "The network answered 429" });
+  });
+
+  it("refuses an answer over the size cap without reading it all", async () => {
+    const big = new ReadableStream({
+      pull(c) {
+        c.enqueue(new Uint8Array(1024 * 1024).fill(32));
+      },
+    });
+    await expect(proxy(() => new Response(big, { status: 200 })).forward("base", ok)).rejects.toMatchObject({ status: 502, message: "The answer is too large" });
+  });
+
+  it("refuses getMultipleAccounts for more than a handful of accounts", async () => {
+    const p = proxy(() => Response.json({ jsonrpc: "2.0", id: 1, result: null }));
+    const keys = (n: number) => ({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [Array.from({ length: n }, () => "11111111111111111111111111111111")] });
+    await expect(p.forward("solana", keys(21))).rejects.toMatchObject({ status: 400 });
+    await expect(p.forward("solana", keys(20))).resolves.toMatchObject({ result: null });
   });
 });
 

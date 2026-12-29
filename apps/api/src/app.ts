@@ -61,7 +61,7 @@ import type { Config } from "./config.js";
 import type { Db, Queryable } from "./db.js";
 import { ProofError, verifyEvmProof, verifySolanaProof, type EvmVerifier } from "./proofs.js";
 import { RateLimiter } from "./ratelimit.js";
-import { createRpcProxy, RpcProxyError, type RpcProxy } from "./rpcproxy.js";
+import { createRpcProxy, rpcCallCount, RpcProxyError, type RpcProxy } from "./rpcproxy.js";
 import { createShare, raised, type ShareService } from "./share.js";
 import {
   getChallenges,
@@ -81,7 +81,7 @@ import type { TokenInfoService } from "./tokens.js";
 import type { VerificationService } from "./verifications.js";
 
 export class ApiError extends Error {
-  constructor(public status: 400 | 403 | 404 | 409 | 429 | 503, message: string) {
+  constructor(public status: 400 | 403 | 404 | 409 | 415 | 429 | 503, message: string) {
     super(message);
   }
 }
@@ -567,9 +567,19 @@ export function createApp(deps: AppDeps) {
 
   // The page's chain reads and sends, through the instance's own RPC (keys stay on the server).
   // Confirming a transaction polls about once a second, so the limit leaves room for a few at once.
+  // Only this site's pages: an Origin from the list and a JSON body (a cross-site page cannot send
+  // that without a CORS preflight, which is refused). Every call in a batch counts, per visitor and
+  // in total, so the provider quota cannot be spent by one visitor or by a crowd.
   app.post("/api/rpc/:chain", async (c) => {
-    limit(c, "rpc", 300, 60_000);
+    const origin = c.req.header("origin");
+    if (!origin || !config.webOrigins.includes(origin)) throw new ApiError(403, "Unknown site");
+    if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json")) throw new ApiError(415, "Send JSON");
     const body = await c.req.json();
+    const calls = rpcCallCount(body);
+    for (let i = 0; i < calls; i++) {
+      limit(c, "rpc", 300, 60_000);
+      if (!limiter.take("rpc-all", config.rpcProxyPerMinute, 60_000)) throw new ApiError(503, "The site is busy. Try again in a minute.");
+    }
     return c.json(await rpcProxy.forward(c.req.param("chain"), body));
   });
 

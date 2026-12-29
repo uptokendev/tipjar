@@ -14,6 +14,10 @@ const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is not set");
 
 const config = loadConfig();
+if (config.network === "mainnet" && !config.trustProxy) {
+  // Behind a proxy (Coolify, Traefik, nginx) every visitor then looks like the proxy: one shared limit.
+  console.warn("TRUST_PROXY is not 1: rate limits see the proxy's address, not the visitor's. Set TRUST_PROXY=1 behind a reverse proxy.");
+}
 const db = pgDb(databaseUrl);
 const applied = await migrate(db);
 if (applied.length) console.log(`migrations applied: ${applied.join(", ")}`);

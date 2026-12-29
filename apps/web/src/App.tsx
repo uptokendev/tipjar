@@ -5,7 +5,8 @@ import { getJar } from "./api";
 import { Beer } from "./components/Beer";
 import { JarEditor } from "./components/JarEditor";
 import { ShareJar } from "./components/ShareJar";
-import { NETWORK, HOST_JAR, REPO_URL } from "./config";
+import { NETWORK, REPO_URL } from "./config";
+import { useHostJar } from "./components/HostBeer";
 import { previewJar } from "./jars";
 import { Home } from "./pages/Home";
 import { JarPage } from "./pages/JarPage";
@@ -59,6 +60,7 @@ export function App() {
   const r = useMemo(route, []);
   // Opened from a website's tip button: a small window, no footer.
   const embed = new URLSearchParams(window.location.search).has("embed");
+  const host = useHostJar();
   return (
     <div className={`shell${embed ? " embed" : ""}`}>
       {NETWORK === "testnet" && <div className="testnet-bar">Testnet. Beers here are paid with test coins with no value.</div>}
@@ -99,10 +101,10 @@ export function App() {
         <span>Beers go straight from your wallet to the project's wallet. This site never holds money.</span>
         <span>
           <a href={REPO_URL} target="_blank" rel="noreferrer">Open source</a> · by MemeWarzone
-          {HOST_JAR && (
+          {host && (
             <>
               {" · "}
-              <a href={`/${HOST_JAR.slug}`}>Buy {HOST_JAR.name} a beer</a>
+              <a href={`/${host.slug}`}>Buy {host.name} a beer</a>
             </>
           )}
         </span>

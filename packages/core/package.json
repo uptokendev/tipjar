@@ -9,6 +9,7 @@
   "scripts": {
     "test": "vitest run test/unit",
     "test:local": "vitest run test/local --no-file-parallelism --testTimeout=90000 --hookTimeout=240000",
+    "test:fork": "vitest run test/fork --no-file-parallelism --testTimeout=180000 --hookTimeout=300000",
     "verify:assets": "tsx scripts/verify-assets.ts",
     "typecheck": "tsc -p tsconfig.json"
   },

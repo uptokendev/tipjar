@@ -5,14 +5,18 @@
  *   https://<their site>/.well-known/tipjar.json
  *   tipjar.json in the root of their GitHub repo (for a user or org link: the <owner>/.github repo)
  *
- *   { "jars": [ { "slug": "my-project", "evm": "0x…", "solana": "…" } ] }
+ *   { "jars": [ { "slug": "my-project", "evm": "0x…", "solana": "…",
+ *                 "tokens": [ { "chain": "base", "address": "0x…" } ] } ] }
  *
+ * `tokens` is optional: the project's own tokens. A Buy & burn token listed there is shown
+ * as the project's; any other gets a warning on the jar page.
  * The jar is verified for that site or repo when the file lists its slug and every
  * receiving wallet the jar has. The badge names the exact host or repo, so it proves a
  * link to that one and nothing more.
  */
 
 import { isAddress } from "viem";
+import { CHAINS, isChainKey } from "./chains.js";
 import type { Jar } from "./jar.js";
 
 export const WELL_KNOWN_PATH = "/.well-known/tipjar.json";
@@ -95,15 +99,22 @@ export function jarAddressKey(jar: Pick<Jar, "wallets">): string {
     .join("|");
 }
 
+/** "base:0xabc…" (EVM lowercase) or "solana:<mint>": how a token is compared and stored. */
+export function tokenKey(chain: string, address: string): string {
+  return isChainKey(chain) && CHAINS[chain].kind === "evm" ? `${chain}:${address.toLowerCase()}` : `${chain}:${address}`;
+}
+
 /** The file to publish for one jar, as the edit page shows it. */
-export function jarFileFor(jar: Pick<Jar, "slug" | "wallets">): string {
-  const entry: Record<string, string> = { slug: jar.slug };
+export function jarFileFor(jar: Pick<Jar, "slug" | "wallets" | "burn">): string {
+  const entry: Record<string, unknown> = { slug: jar.slug };
   if (jar.wallets.evm) entry.evm = jar.wallets.evm.address;
   if (jar.wallets.solana) entry.solana = jar.wallets.solana.address;
+  if (jar.burn) entry.tokens = [{ chain: jar.burn.chain, address: jar.burn.token }];
   return `${JSON.stringify({ jars: [entry] }, null, 2)}\n`;
 }
 
-export type JarFileMatch = { ok: true } | { ok: false; reason: string };
+/** `tokens`: the project's tokens the entry lists (tokenKey form), for Buy & burn. */
+export type JarFileMatch = { ok: true; tokens: string[] } | { ok: false; reason: string };
 
 /** Does this file vouch for the jar: its slug, with every receiving wallet it has? */
 export function matchJarFile(text: string, jar: Pick<Jar, "slug" | "wallets">): JarFileMatch {
@@ -133,5 +144,9 @@ export function matchJarFile(text: string, jar: Pick<Jar, "slug" | "wallets">): 
     if (!listed) return { ok: false, reason: "The file does not list the jar's Solana wallet" };
     if (listed !== jar.wallets.solana.address) return { ok: false, reason: "The file lists another Solana wallet than the jar has" };
   }
-  return { ok: true };
+  const tokens = (Array.isArray(entry.tokens) ? entry.tokens : [])
+    .slice(0, 20)
+    .filter((t): t is { chain: string; address: string } => typeof t?.chain === "string" && typeof t?.address === "string" && isChainKey(t.chain))
+    .map((t) => tokenKey(t.chain, t.address.trim()));
+  return { ok: true, tokens };
 }

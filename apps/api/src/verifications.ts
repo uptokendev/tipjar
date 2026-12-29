@@ -16,7 +16,7 @@
  *   once per 30 s per jar, 10 per 10 minutes per caller), so a file put up a moment ago counts.
  */
 
-import { jarAddressKey, matchJarFile, verifySources, type VerifyKind, type VerifySource } from "@tipjar/core";
+import { jarAddressKey, matchJarFile, tokenKey, verifySources, type VerifyKind, type VerifySource } from "@tipjar/core";
 import type { Db } from "./db.js";
 import { FetchFailure, type FetchedFile } from "./safefetch.js";
 import { getJarById, rowToJar, type JarRow } from "./store.js";
@@ -37,6 +37,7 @@ export interface VerificationRow {
   reason: string | null;
   verified_at: Date | null;
   checked_at: Date;
+  tokens: string[];
 }
 
 /** What the jar page shows. */
@@ -68,6 +69,8 @@ export interface VerificationService {
   /** Tests: waits for every checkLater. */
   settled(): Promise<void>;
   publicFor(row: JarRow): Promise<PublicVerification[]>;
+  /** Is the jar's Buy & burn token listed in a tipjar.json that verifies the jar now? */
+  burnProven(row: JarRow): Promise<boolean>;
   statusFor(row: JarRow): Promise<VerificationStatus[]>;
   /** One pass of the background loop. Returns how many jars it checked. */
   recheckDue(limit?: number): Promise<number>;
@@ -89,7 +92,7 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
     return file;
   }
 
-  async function readFile(source: VerifySource, row: JarRow, fresh: boolean): Promise<{ ok: true } | { ok: false; reason: string; definite: boolean }> {
+  async function readFile(source: VerifySource, row: JarRow, fresh: boolean): Promise<{ ok: true; tokens: string[] } | { ok: false; reason: string; definite: boolean }> {
     try {
       const res = await fetchCached(source.fileUrl, fresh);
       if (res.status === 404 || res.status === 410) return { ok: false, reason: `No file at ${source.fileUrl}`, definite: true };
@@ -153,25 +156,28 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
           let status: VerificationRow["status"] = "failed";
           let reason: string | null = null;
           let verifiedAt: Date | null = null;
+          let tokens: string[] = [];
           if (result.ok) {
             status = "verified";
             verifiedAt = t;
+            tokens = result.tokens;
           } else if (!result.definite && prev && shown(prev, source, row, t)) {
             // Could not read it this time. Keep the badge until the grace period runs out.
             status = "verified";
             verifiedAt = prev.verified_at;
+            tokens = prev.tokens;
             reason = `Last check could not read the file: ${result.reason}`;
           } else {
             reason = result.reason;
           }
           await db.query(
-            `insert into jar_verifications (jar_id, kind, target, addresses, jar_version, status, reason, verified_at, checked_at)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            `insert into jar_verifications (jar_id, kind, target, addresses, jar_version, status, reason, verified_at, checked_at, tokens)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text[])
              on conflict (jar_id, kind) do update set target = $3, addresses = $4, jar_version = $5, status = $6, reason = $7,
-               verified_at = $8, checked_at = $9
+               verified_at = $8, checked_at = $9, tokens = $10::text[]
              where jar_verifications.jar_version <= excluded.jar_version -- never over a check of a newer jar
             `,
-            [row.id, source.kind, source.label, addresses, row.version, status, reason, verifiedAt, t],
+            [row.id, source.kind, source.label, addresses, row.version, status, reason, verifiedAt, t, tokens],
           );
         }),
     );
@@ -200,6 +206,17 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
       return out;
     },
     statusFor,
+    async burnProven(row) {
+      const jar = rowToJar(row);
+      if (!jar.burn) return false;
+      const key = tokenKey(jar.burn.chain, jar.burn.token);
+      const rows = await rowsFor(row.id);
+      const t = now();
+      return verifySources(jar).some((source) => {
+        const v = rows.find((r) => r.kind === source.kind);
+        return !!v && shown(v, source, row, t) && v.tokens.includes(key);
+      });
+    },
     async recheckDue(limit = 20) {
       const t = now().getTime();
       const { rows } = await db.query<JarRow>(

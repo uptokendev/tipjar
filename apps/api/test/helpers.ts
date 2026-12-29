@@ -2,7 +2,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { pgliteDb } from "../src/pglite.js";
 import { ed25519 } from "@noble/curves/ed25519";
 import { Keypair } from "@solana/web3.js";
-import type { ChainKey, EvmChainKey, TipCheck, UsdPrice } from "@tipjar/core";
+import type { BurnCheck, ChainKey, EvmChainKey, TipCheck, UsdPrice } from "@tipjar/core";
+import type { TokenInfo } from "../src/tokens.js";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { createApp } from "../src/app.js";
 import type { Config } from "../src/config.js";
@@ -51,6 +52,11 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
   const config: Config = { network: "testnet", webOrigins: [ORIGIN], port: 0, trustProxy: false, rpcOverrides: {}, priceRpc: "", ...opts.config };
   // Fake chain: tests put what the chain "says" about a transaction here.
   const chainTx = new Map<string, TipCheck | (() => TipCheck)>();
+  // Buy & burns the fake chain knows, by `${chain}:${hash}`.
+  const chainBurn = new Map<string, BurnCheck>();
+  const tokenInfo = new Map<string, Partial<TokenInfo>>();
+  // What burned tokens sell for, in native units; default: plenty (worth what was paid). An Error: the service is down.
+  const burnWorth: { value: bigint | Error } = { value: 10n ** 30n };
   const checks: string[] = [];
   const price = { ETH: 300_000_000_000n, BNB: 60_000_000_000n, SOL: 15_000_000_000n } as Record<string, bigint | null>; // $3000, $600, $150
   const tips = createTipService({
@@ -64,7 +70,16 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
         if (!v) return { status: "pending", reason: "Not on chain yet" };
         return typeof v === "function" ? v() : v;
       },
+      async checkBurn(chain: ChainKey, hash: string, token: string, slug: string) {
+        checks.push(`burn:${chain}:${hash}:${token}:${slug}`);
+        return chainBurn.get(`${chain}:${hash}`) ?? { status: "pending", reason: "Not on chain yet" };
+      },
     },
+    burnValue: async () => {
+      if (burnWorth.value instanceof Error) throw burnWorth.value;
+      return burnWorth.value;
+    },
+    tokenMeta: async (chain, token) => ({ decimals: tokenInfo.get(`${chain}:${token}`)?.decimals ?? 9, symbol: tokenInfo.get(`${chain}:${token}`)?.symbol ?? "BURN" }),
     prices: {
       async price(symbol): Promise<UsdPrice> {
         const p = price[symbol];
@@ -88,9 +103,15 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
         return typeof v === "string" ? { status: 200, body: v, url } : v();
       }),
   });
+  const tokens = {
+    async info(chain: ChainKey, token: string): Promise<TokenInfo> {
+      return { chain, token, exists: true, symbol: "BURN", name: "Burn Token", decimals: 9, risk: null, refused: null, ...tokenInfo.get(`${chain}:${token}`) };
+    },
+  };
   const app = createApp({
     tips,
     verifications,
+    tokens,
     db,
     config,
     now: clock.now,
@@ -115,12 +136,12 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
 
   /** Gets a challenge for the signer, naming the jar's intended wallets, and signs it. */
   async function prove(signer: Signer, action: "create" | "edit" | "hide" | "show" | "remove", jar: { slug: string; wallets?: unknown; tipId?: string; [k: string]: unknown }) {
-    const ch = await call("POST", "/api/challenges", { kind: signer.kind, address: signer.address, action, slug: jar.slug, wallets: jar.wallets, tipId: jar.tipId });
+    const ch = await call("POST", "/api/challenges", { kind: signer.kind, address: signer.address, action, slug: jar.slug, wallets: jar.wallets, burn: jar.burn, tipId: jar.tipId });
     if (ch.status !== 200) throw new Error(`challenge failed: ${ch.status} ${JSON.stringify(ch.body)}`);
     return { nonce: ch.body.nonce as string, signature: await signer.sign(ch.body.message), message: ch.body.message as string };
   }
 
-  return { db, app, call, prove, clock, onChainCalls, tips, chainTx, checks, price, verifications, web, fetched, close: async () => {
+  return { db, app, call, prove, clock, onChainCalls, tips, chainTx, checks, price, verifications, web, fetched, chainBurn, tokenInfo, burnWorth, close: async () => {
     await verifications.settled(); // background checks after create/edit
     await db.close();
   } };

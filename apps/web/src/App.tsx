@@ -62,7 +62,7 @@ export function App() {
         {r.kind === "home" && <Home />}
         {r.kind === "new" && <JarEditor mode="create" />}
         {r.kind === "preview" && <JarPage jar={r.jar} />}
-        {r.kind === "jar" && <LoadJar slug={r.slug}>{(jar) => <JarPage jar={jar} walletsChangedAt={jar.walletsChangedAt} verified={jar.verified} />}</LoadJar>}
+        {r.kind === "jar" && <LoadJar slug={r.slug}>{(jar) => <JarPage jar={jar} walletsChangedAt={jar.walletsChangedAt} verified={jar.verified} burnProven={jar.burnProven} />}</LoadJar>}
         {r.kind === "edit" && <LoadJar slug={r.slug}>{(jar) => <JarEditor mode="edit" jar={jar} />}</LoadJar>}
         {r.kind === "missing" && <Missing reason={r.reason} />}
       </main>

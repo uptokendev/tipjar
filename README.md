@@ -17,8 +17,8 @@ Hosted at `tip.memewar.zone` (coming). MIT licensed; run your own copy if you li
 | 2 | `packages/core` + jar page, plain tips on all six testnets | done |
 | 3 | Create and change a jar on the site, one signature per wallet, API + Postgres | done |
 | 4 | Tips checked on chain and listed on the jar, totals, README badge, website button | done |
-| 5 | "Verified" badge via a file on the project's domain or GitHub repo | **this version** |
-| 5b | Buy & burn: a tip buys the project's token and burns it | |
+| 5 | "Verified" badge via a file on the project's domain or GitHub repo | done |
+| 5b | Buy & burn: a tip buys the project's token and burns it | **this version** |
 | 6 | Mainnet | |
 
 ## Repo layout
@@ -132,6 +132,61 @@ non-ASCII names, so a look-alike domain shows as what it is.
   so rebinding does not help), at most 3 redirects on the same terms, 16 KB, 5 seconds. A jar
   is read at most once per 30 seconds however often Check is pressed.
 
+## Buy & burn
+
+A jar can name one token. The jar page then shows two buttons, "Tip the team" and "Buy & burn".
+Buy & burn swaps the tip into that token and burns it in the same transaction. Nobody takes a
+fee and no tokens pass through the project or this site. A project can switch plain tips off,
+so the jar only offers Buy & burn.
+
+| Chain | Pay with | Swap | Burn |
+|---|---|---|---|
+| Ethereum, BNB, Base, Arbitrum, Robinhood | the native coin only (one transaction, no approval) | KyberSwap's public API, router `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5` | the swap's receiver is `0x000000000000000000000000000000000000dEaD` |
+| Solana | SOL, USDC or USDT | Jupiter (`JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4`), exact-in route | an SPL `burnChecked` in the same transaction burns the swap's guaranteed minimum; a better fill stays with the tipper |
+
+- The browser builds the swap and `packages/core/src/burn.ts` checks the built transaction before
+  the wallet is asked. EVM: KyberSwap's router, its own executor
+  (`0x8F10B468b06c6FD214B65F87778827F7D113f996`) and nothing else gets the coin, the jar's
+  token, the dead address, exactly the amount picked, no fee, no permit, no approval, and a
+  minimum of at least the quoted route less 1%. Solana: one exact-in Jupiter route from the
+  tipper's own account into the tipper's own token account, no platform fee, 1% slippage, and
+  every other instruction checked for its exact shape (compute budget with the priority fee
+  capped at 0.001 SOL, the tipper's own token accounts, wrapping exactly the tip, closing the
+  wrapped SOL back to the tipper). Anything else is refused.
+- Each Buy & burn carries its jar's tag, `tipjar:<slug>`: a Memo on Solana, bytes after the
+  router call on EVM. Only that jar can record it.
+- What the checks cannot see is which pools KyberSwap's executor trades through. The router
+  enforces the minimum at the dead address on chain and the page refuses a minimum below the
+  quote, so KyberSwap is trusted for the route's price only. Smart-contract wallets (Safe, 4337)
+  are refused before paying, because their burns could not be listed.
+- Slippage is 1%. A swap with more than 5% price impact is refused (EVM: the route's dollar value out against in, as KyberSwap reports it; Solana: Jupiter's price impact).
+- On EVM chains (except Robinhood, which GoPlus does not cover yet) a token flagged as a honeypot
+  or one that cannot be bought is refused.
+- A jar can name any token with a route. Unless the jar's verified file lists the token, the
+  page warns "This project has not proven it owns this token." To prove it, add the token to
+  the jar's entry in `tipjar.json`:
+
+```json
+{ "slug": "my-project", "evm": "0x…", "tokens": [{ "chain": "base", "address": "0x…" }] }
+```
+
+- Recording reads the transaction back from chain like a tip, with the same checks plus the
+  jar's tag: on EVM a successful KyberSwap call paid in the native coin with the jar's token sent
+  to the dead address, counting the token's transfers to that address (at least the call's
+  minimum); on Solana one Jupiter route signed by the tipper into the jar's token and no other
+  program at the top level, counting the tipper's burns of that token (at least the route's
+  minimum). The jar lists burns next to tips with the amount burned, and keeps a separate
+  burned total.
+- A burn is listed at what was paid only if the burned tokens would sell for at least 70% of
+  it (asked from the same swap API when it is recorded). A real buy loses a few percent to fees
+  and price impact; a swap that sent the money elsewhere and burned dust is listed at what the
+  dust is worth, and refused under $1. This does not stop a project that owns its token's only
+  pool from buying through it and taking the liquidity back afterwards: like a project tipping
+  itself, that costs it little and inflates only its own jar's numbers. A swap API that is down
+  keeps a burn pending (tried again for a day).
+- Buy & burn runs on mainnets only: the swap APIs have no testnets. Stablecoins, wrapped native
+  coins and the native coin itself cannot be named as the burn token.
+
 ## What a tip transaction looks like
 
 | Pay with | Transaction |
@@ -169,7 +224,16 @@ the migrations in `apps/api/src/migrations` on start. Settings: `apps/api/.env.e
 npm test               # unit tests: core + API (API tests run on an in-process Postgres)
 npm run test:local     # real tips on a local Solana validator and anvil, real ERC-1271 checks on two anvil chains
 npm run verify:assets  # reads every allowlisted token and Chainlink feed from the real chains
+npm run test:fork      # Buy & burn through the real KyberSwap and Jupiter APIs, run on local mainnet forks
 ```
+
+`test:fork` reads mainnet but never sends to it. It forks Base and BNB Chain with anvil and buys
+DEGEN and CAKE through KyberSwap's live route to the dead address. For Solana it clones the
+accounts of a live Jupiter SOL to BONK route into a local `solana-test-validator`, then swaps and
+burns there. Each run checks the tokens arrived or the supply dropped by the burned amount, and
+reads the transaction back with the same checks the API uses. It needs public RPCs and the swap
+APIs, so it is not part of CI. Optional settings: `BASE_FORK_RPC`, `BNB_FORK_RPC`,
+`SOLANA_FORK_RPC`.
 
 `test:local` needs `solana-test-validator` (Agave) and `anvil` (Foundry) on your PATH. It starts
 both on spare ports with a throwaway ledger and covers: SOL to a new wallet, the SOL rent

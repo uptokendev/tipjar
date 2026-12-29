@@ -4,14 +4,18 @@
  * signature from a wallet that is on it now.
  */
 import {
+  CHAIN_KEYS,
   EVM_CHAIN_KEYS,
   isReservedSlug,
   networkInfo,
   parseJar,
+  parseJarBurn,
   SLUG_RE,
   slugify,
+  type ChainKey,
   type EvmChainKey,
   type Jar,
+  type JarBurn,
   type ProofKind,
   walletsIntent,
 } from "@tipjar/core";
@@ -19,7 +23,8 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useEffect, useMemo, useState } from "react";
 import { useAccount, useConnect, useDisconnect, useSignMessage } from "wagmi";
-import { checkSlug, createChallenge, createJar, updateJar, type Proof, type PublicJar } from "../api";
+import { useQuery } from "@tanstack/react-query";
+import { checkSlug, createChallenge, createJar, getTokenInfo, updateJar, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
 import { ShareJar } from "./ShareJar";
@@ -52,6 +57,11 @@ export function JarEditor(props: Props) {
   const [github, setGithub] = useState(initial?.links?.github ?? "");
   const [evmWallet, setEvmWallet] = useState<{ address: string; chains: EvmChainKey[] } | null>(initial?.wallets.evm ?? null);
   const [solWallet, setSolWallet] = useState<{ address: string } | null>(initial?.wallets.solana ?? null);
+  // Buy & burn: off unless the project turns it on.
+  const [burnOn, setBurnOn] = useState(!!initial?.burn);
+  const [burnChain, setBurnChain] = useState<ChainKey>(initial?.burn?.chain ?? "solana");
+  const [burnToken, setBurnToken] = useState(initial?.burn?.token ?? "");
+  const [tipsOff, setTipsOff] = useState(!!initial?.burn?.tipsOff);
   const [proofs, setProofs] = useState<SignedProof[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -103,7 +113,23 @@ export function JarEditor(props: Props) {
 
   const newWallets: Jar["wallets"] = { ...(evmWallet ? { evm: evmWallet } : {}), ...(solWallet ? { solana: solWallet } : {}) };
   const hasWallet = !!(evmWallet || solWallet);
-  const intentNow = walletsIntent(newWallets);
+  let burn: JarBurn | undefined;
+  let burnError: string | null = null;
+  if (burnOn) {
+    try {
+      burn = parseJarBurn({ chain: burnChain, token: burnToken, tipsOff });
+    } catch (e) {
+      burnError = burnToken.trim() ? (e as Error).message : "Paste the token's address";
+    }
+  }
+  const burnInfo = useQuery({
+    queryKey: ["token", burn?.chain, burn?.token],
+    queryFn: () => getTokenInfo(burn!.chain, burn!.token),
+    enabled: !!burn,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const intentNow = walletsIntent(newWallets, burn);
   // A signature names the wallets it was made for; after any wallet or network change it no longer counts.
   const valid = (p: SignedProof) => p.slug === slug && p.intent === intentNow;
   const proofFor = (kind: ProofKind, address: string) => proofs.find((p) => p.kind === kind && p.address === address && valid(p));
@@ -115,7 +141,8 @@ export function JarEditor(props: Props) {
       if (kind === "evm" && evm.address !== address) throw new Error(`Switch your wallet to ${short(address)} to sign`);
       if (kind === "solana" && sol.publicKey?.toBase58() !== address) throw new Error(`Switch your Solana wallet to ${short(address)} to sign`);
       if (!hasWallet) throw new Error("Add a receiving wallet first");
-      const ch = await createChallenge({ kind, address, action: props.mode, slug, wallets: newWallets, evmChainId: evm.chainId });
+      if (burnOn && !burn) throw new Error(burnError ?? "Fix the Buy & burn token first");
+      const ch = await createChallenge({ kind, address, action: props.mode, slug, wallets: newWallets, burn, evmChainId: evm.chainId });
       let signature: string;
       if (kind === "evm") {
         signature = await signMessageAsync({ message: ch.message, account: address as `0x${string}` });
@@ -142,6 +169,7 @@ export function JarEditor(props: Props) {
         ...(evmWallet ? { evm: evmWallet } : {}),
         ...(solWallet ? { solana: solWallet } : {}),
       },
+      ...(burnOn ? { burn: { chain: burnChain, token: burnToken, tipsOff } } : {}),
     });
   }
 
@@ -360,7 +388,47 @@ export function JarEditor(props: Props) {
           </div>
         )}
 
-        {staleSignature && <div className="hint">You changed the wallets after signing. Sign again: the message names the wallets.</div>}
+        {staleSignature && <div className="hint">You changed the wallets or the Buy & burn token after signing. Sign again: the message names them.</div>}
+      </div>
+
+      <div className="card">
+        <h2>Buy & burn (optional)</h2>
+        <p className="muted small">
+          Let tippers buy your token and burn it in the same transaction, instead of (or next to) tipping your wallets. It is a real
+          buy, so it shows on the chart. Nobody receives the tokens and there is no fee.
+        </p>
+        <label className="check-row">
+          <input type="checkbox" checked={burnOn} onChange={(e) => setBurnOn(e.target.checked)} /> Offer Buy & burn
+        </label>
+        {burnOn && (
+          <>
+            <div className="label">Network of the token</div>
+            <div className="chips">
+              {CHAIN_KEYS.map((c) => (
+                <button key={c} className={`chip ${burnChain === c ? "on" : ""}`} onClick={() => setBurnChain(c)}>
+                  {networkInfo(c, NETWORK).name}
+                </button>
+              ))}
+            </div>
+            <label className="field">
+              <span>Token address</span>
+              <input value={burnToken} onChange={(e) => setBurnToken(e.target.value)} placeholder={burnChain === "solana" ? "Mint address" : "0x…"} spellCheck={false} />
+            </label>
+            {burnError && burnToken.trim() && <div className="hint error">{burnError}</div>}
+            {burn && burnInfo.data && (
+              <div className={burnInfo.data.refused ? "hint error" : "hint"}>
+                {burnInfo.data.refused ?? `${burnInfo.data.name ?? "Token"}${burnInfo.data.symbol ? ` (${burnInfo.data.symbol})` : ""} found.`}
+              </div>
+            )}
+            <label className="check-row">
+              <input type="checkbox" checked={tipsOff} onChange={(e) => setTipsOff(e.target.checked)} /> Only Buy & burn: switch plain tips off
+            </label>
+            <div className="hint">
+              Tippers see "This project has not proven it owns this token" unless your tipjar.json lists it. The Verify card below gives
+              the file with the token in it.
+            </div>
+          </>
+        )}
       </div>
 
       {props.mode === "edit" && (

@@ -1,4 +1,6 @@
-import { explorerAddressUrl, jarChains, type Jar } from "@tipjar/core";
+import { explorerAddressUrl, jarChains, networkInfo, type Jar } from "@tipjar/core";
+import { useState } from "react";
+import { BurnForm } from "../components/BurnForm";
 import type { PublicVerification } from "../api";
 import { NETWORK } from "../config";
 import { TipFeed } from "../components/TipFeed";
@@ -13,7 +15,9 @@ const initials = (name: string) =>
 
 const DAY = 86_400_000;
 
-export function JarPage({ jar, walletsChangedAt, verified }: { jar: Jar; walletsChangedAt?: string | null; verified?: PublicVerification[] }) {
+export function JarPage({ jar, walletsChangedAt, verified, burnProven }: { jar: Jar; walletsChangedAt?: string | null; verified?: PublicVerification[]; burnProven?: boolean }) {
+  // Founder 2026-12-29: two buttons, "Tip the team" and "Buy & burn"; a jar can switch plain tips off.
+  const [mode, setMode] = useState<"tip" | "burn">(jar.burn?.tipsOff ? "burn" : "tip");
   const changedDaysAgo = walletsChangedAt ? Math.floor((Date.now() - new Date(walletsChangedAt).getTime()) / DAY) : null;
   const links = Object.entries(jar.links ?? {}).filter(([, v]) => v) as [string, string][];
   const chains = jarChains(jar);
@@ -54,11 +58,26 @@ export function JarPage({ jar, walletsChangedAt, verified }: { jar: Jar; wallets
       </div>
       {changedDaysAgo !== null && changedDaysAgo < 7 && (
         <div className="card warn-card">
-          The receiving wallets of this jar changed {changedDaysAgo === 0 ? "today" : changedDaysAgo === 1 ? "yesterday" : `${changedDaysAgo} days ago`}.
-          If you know the project, check the address below with them before you tip.
+          The receiving wallets{jar.burn ? " or the Buy & burn token" : ""} of this jar changed{" "}
+          {changedDaysAgo === 0 ? "today" : changedDaysAgo === 1 ? "yesterday" : `${changedDaysAgo} days ago`}. If you know the project, check the
+          address below with them before you tip.
         </div>
       )}
-      <TipForm jar={jar} chains={chains} />
+      {jar.burn && !jar.burn.tipsOff && (
+        <div className="mode-switch">
+          <button className={`button ${mode === "tip" ? "primary" : "secondary"}`} onClick={() => setMode("tip")}>
+            Tip the team
+          </button>
+          <button className={`button ${mode === "burn" ? "primary" : "secondary"}`} onClick={() => setMode("burn")}>
+            Buy & burn
+          </button>
+        </div>
+      )}
+      {mode === "burn" && jar.burn ? (
+        <BurnForm slug={jar.slug} burn={jar.burn} proven={!!burnProven} jarName={jar.name} />
+      ) : (
+        chains.length > 0 && <TipForm jar={jar} chains={chains} />
+      )}
       {jar.slug !== "preview" && <TipFeed slug={jar.slug} />}
       <div className="card small muted">
         <div>Wallets of this jar:</div>
@@ -70,6 +89,14 @@ export function JarPage({ jar, walletsChangedAt, verified }: { jar: Jar; wallets
             Solana:{" "}
             <a href={explorerAddressUrl("solana", NETWORK, jar.wallets.solana.address)} target="_blank" rel="noreferrer" className="mono">
               {jar.wallets.solana.address}
+            </a>
+          </div>
+        )}
+        {jar.burn && (
+          <div>
+            Buy & burn token on {networkInfo(jar.burn.chain, NETWORK).name}:{" "}
+            <a href={explorerAddressUrl(jar.burn.chain, NETWORK, jar.burn.token)} target="_blank" rel="noreferrer" className="mono">
+              {jar.burn.token}
             </a>
           </div>
         )}

@@ -1,4 +1,4 @@
-# Tip Jar
+# Buy me a beer
 
 Open source, multichain tip jars. A project shares one link; anyone can tip it from $1 in
 USDC, USDT or the chain's own coin on Solana, Ethereum, Base, Arbitrum, BNB Chain or
@@ -7,7 +7,8 @@ Robinhood Chain.
 A tip is **one plain transfer from the tipper's wallet to the project's wallet**. There is no
 contract, no fee and no custody: the site builds the transaction, the wallet signs it, done.
 
-Hosted at `tip.memewar.zone` (coming). MIT licensed; run your own copy if you like.
+Hosted at `beer.memewar.zone` (coming). The repo and
+packages are named `tipjar`. MIT licensed; run your own copy if you like.
 
 ## Status
 
@@ -24,11 +25,12 @@ Hosted at `tip.memewar.zone` (coming). MIT licensed; run your own copy if you li
 ## Repo layout
 
 ```
-packages/core   chains, token allowlist, dollar math, Chainlink prices, transfer builders,
+packages/core   chains, token allowlist, the mug drawing, dollar math, Chainlink prices, transfer builders,
                 tip checks (read a tip back from chain), jar format, wallet proof messages,
                 the tipjar.json verification file
 packages/embed  the website button: one script tag
-apps/api        Hono + Postgres: jars, wallet ownership proofs, tips, badge, verification
+apps/api        Hono + Postgres: jars, wallet ownership proofs, tips, badge, verification,
+                link previews
 apps/web        Vite + React: jar page, create and change a jar
 ```
 
@@ -85,20 +87,49 @@ either back.
 Tips sent straight to the address, not through the page, are not listed. Native coins sent from a
 smart wallet (an internal transfer) are not recognised yet.
 
-## Badge and website button
+## Link previews
 
-```markdown
-[![Tip](https://tip.memewar.zone/badge/my-project.svg)](https://tip.memewar.zone/my-project)
-```
+A jar link posted on X, Discord or Telegram unfolds into a card with the project's name, its
+logo, the verified domain and the total so far. When the API serves the built site (`WEB_DIST`),
+it writes the jar's own title and preview tags between `<!--meta-start-->` and
+`<!--meta-end-->` in `index.html` for `/<name>` and `/<name>/share`.
+
+The picture is `/og/<name>.png` (1200x630), and `/og/default.png` for everything else. Set
+`PUBLIC_URL` to the site's public address. The fonts (Bricolage Grotesque and Inter, SIL Open
+Font License) are in `apps/api/assets/fonts`; the card draws Latin, Greek and Cyrillic, so a name
+in another script is shown as the link name. A logo is read with the same protections as the
+verification file (below) and must be a PNG, JPEG or WebP of at most 1 MB and 16 million
+pixels; otherwise the card shows initials.
+
+A jar that only takes Buy & burn counts its burns in the card and badge total.
+
+## Website button
 
 ```html
-<script src="https://tip.memewar.zone/embed.js" data-jar="my-project" async></script>
+<script src="https://beer.memewar.zone/embed.js" data-jar="my-project" async></script>
 ```
+
+| Attribute | |
+|---|---|
+| `data-jar` | the jar name (required) |
+| `data-label` | the text, up to 40 characters. Default "Buy me a beer" ("Buy & burn" with `data-mode="burn"`) |
+| `data-theme` | `amber` (default), `dark` or `light` |
+| `data-corner` | `right` or `left`: the button stays in that bottom corner of the page |
+| `data-mode` | `burn`: opens the jar on Buy & burn |
 
 The button is a link drawn in a closed shadow root (the site's CSS cannot touch it). A click opens
 the jar in a small window where the tipper connects a wallet; no wallet code runs on the host
-page. Options: `data-label="Support us"`, `data-theme="light"`. The jar page and the editor show
-both snippets ready to copy.
+page, nothing is tracked and no fonts are loaded. The jar page and the editor show the snippets
+ready to copy.
+
+## README badge
+
+```markdown
+[![Buy me a beer](https://beer.memewar.zone/badge/my-project.svg)](https://beer.memewar.zone/my-project)
+```
+
+It reads like "beer | $1.2k from 312" (the total and the number of tips), or "beer | buy one"
+before the first one.
 
 ## Verify your jar
 

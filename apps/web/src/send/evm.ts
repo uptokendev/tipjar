@@ -34,10 +34,10 @@ export async function sendEvmTip(args: {
   if (asset.kind === "erc20") {
     const tokenBal = await client.readContract({ address: asset.address, abi: erc20Abi, functionName: "balanceOf", args: [account.address] });
     if (tokenBal < amount) {
-      throw new TipCheckError(`This wallet has ${formatUnits(tokenBal, asset.decimals)} ${asset.symbol}. The tip needs ${formatUnits(amount, asset.decimals)}.`);
+      throw new TipCheckError(`This wallet has ${formatUnits(tokenBal, asset.decimals)} ${asset.symbol}. The beer needs ${formatUnits(amount, asset.decimals)}.`);
     }
   } else if (native < amount) {
-    throw new TipCheckError(`This wallet has ${formatUnits(native, asset.decimals)} ${asset.symbol}. The tip needs ${formatUnits(amount, asset.decimals)} plus the network fee.`);
+    throw new TipCheckError(`This wallet has ${formatUnits(native, asset.decimals)} ${asset.symbol}. The beer needs ${formatUnits(amount, asset.decimals)} plus the network fee.`);
   }
 
   const data = tx.data === "0x" ? undefined : tx.data;

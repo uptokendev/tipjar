@@ -1,6 +1,7 @@
-import { CHAINS, EVM_CHAIN_KEYS, networkInfo, rpcUrl, type ChainKey, type Network } from "@tipjar/core";
+import { CHAINS, EVM_CHAIN_KEYS, SLUG_RE, networkInfo, rpcUrl, type ChainKey, type Network } from "@tipjar/core";
 import { defineChain, type Chain } from "viem";
 import { createConfig, http, type Config } from "wagmi";
+import { API_URL } from "./api";
 import { injected, walletConnect } from "wagmi/connectors";
 
 export const NETWORK: Network = import.meta.env.VITE_NETWORK === "mainnet" ? "mainnet" : "testnet";
@@ -14,7 +15,15 @@ const RPC_OVERRIDES: Partial<Record<ChainKey, string>> = {
   robinhood: import.meta.env.VITE_RPC_ROBINHOOD,
 };
 
-export const rpcFor = (chain: ChainKey) => rpcUrl(chain, NETWORK, RPC_OVERRIDES);
+/**
+ * VITE_RPC_PROXY=1: chain reads go through this instance's API (`/api/rpc/<chain>`), which uses
+ * the server's own RPC providers, so no provider key ships in the page. A VITE_RPC_<CHAIN>
+ * still wins for that chain. Without either, the chain's public RPC is used.
+ */
+const RPC_PROXY = import.meta.env.VITE_RPC_PROXY === "1";
+
+export const rpcFor = (chain: ChainKey) =>
+  RPC_OVERRIDES[chain] || (RPC_PROXY ? `${API_URL}/api/rpc/${chain}` : rpcUrl(chain, NETWORK, RPC_OVERRIDES));
 
 /** viem chain definitions built from the core chain list, so there is one source of truth. */
 export const VIEM_CHAINS = Object.fromEntries(
@@ -45,3 +54,15 @@ export const wagmiConfig: Config = createConfig({
 });
 
 export const REPO_URL = "https://github.com/uptokendev/tipjar";
+
+/**
+ * The jar of whoever runs this site (ours: VITE_HOST_JAR=memewarzone, VITE_HOST_NAME=MemeWarzone,
+ * VITE_HOST_VERIFIED=memewar.zone). The thank-you screen and the footer offer a beer for the site
+ * too, but only while that jar is verified by that website or GitHub repo: a stranger who took the
+ * name first gets no link. Any of the three unset: nothing shows.
+ */
+const hostSlug = ((import.meta.env.VITE_HOST_JAR as string | undefined) ?? "").trim().toLowerCase();
+const hostVerified = ((import.meta.env.VITE_HOST_VERIFIED as string | undefined) ?? "").trim().toLowerCase();
+const hostName = ((import.meta.env.VITE_HOST_NAME as string | undefined) ?? "").trim().slice(0, 40);
+export const HOST_JAR: { slug: string; name: string; verified: string } | null =
+  SLUG_RE.test(hostSlug) && hostVerified && hostName ? { slug: hostSlug, name: hostName, verified: hostVerified } : null;

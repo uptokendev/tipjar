@@ -113,9 +113,9 @@ describe("record a tip", () => {
 
   it("passes on what the chain says is wrong", async () => {
     await makeJar();
-    s.chainTx.set(`base:${HASH(6)}`, { status: "rejected", reason: "This transaction is not a tip to this jar" });
+    s.chainTx.set(`base:${HASH(6)}`, { status: "rejected", reason: "This transaction is not a beer for this jar" });
     const res = await claim({ tx: HASH(6) });
-    expect(res.body).toMatchObject({ status: "rejected", reason: "This transaction is not a tip to this jar" });
+    expect(res.body).toMatchObject({ status: "rejected", reason: "This transaction is not a beer for this jar" });
     // Rejected for good: a later claim does not read the chain again.
     s.chainTx.set(`base:${HASH(6)}`, confirmed());
     s.clock.advance(5_000);
@@ -384,11 +384,11 @@ describe("badge", () => {
     await makeJar();
     let res = await s.app.request("/badge/my-project.svg");
     expect(res.headers.get("content-type")).toContain("image/svg+xml");
-    expect(await res.text()).toContain(">send a tip<");
+    expect(await res.text()).toContain(">buy one<");
     s.chainTx.set(`base:${HASH(40)}`, confirmed({ amount: 1_250_000_000n }));
     await claim({ tx: HASH(40) });
     res = await s.app.request("/badge/my-project.svg");
-    expect(await res.text()).toContain(">$1.2k tipped<");
+    expect(await res.text()).toContain(">$1.2k from 1<");
     const missing = await s.app.request("/badge/nobody.svg");
     expect(missing.status).toBe(404);
     expect(await missing.text()).toContain("not found");

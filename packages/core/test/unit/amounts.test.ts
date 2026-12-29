@@ -35,10 +35,10 @@ describe("parseUsdToCents", () => {
 describe("assertTipCents", () => {
   it("allows exactly $1 and refuses $0.99", () => {
     expect(() => assertTipCents(100n)).not.toThrow();
-    expect(() => assertTipCents(99n)).toThrow(/smallest tip is \$1\.00/);
+    expect(() => assertTipCents(99n)).toThrow(/smallest beer is \$1\.00/);
   });
   it("refuses above $10,000", () => {
-    expect(() => assertTipCents(1_000_001n)).toThrow(/largest tip/);
+    expect(() => assertTipCents(1_000_001n)).toThrow(/largest beer/);
   });
 });
 

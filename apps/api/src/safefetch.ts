@@ -75,6 +75,9 @@ export interface FetchedFile {
   status: number;
   body: string;
   url: string;
+  /** Only with `binary`: the raw file and its declared type. */
+  bytes?: Buffer;
+  contentType?: string;
 }
 
 type LookupFn = (hostname: string, options: dns.LookupAllOptions, cb: (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void) => void;
@@ -83,6 +86,9 @@ export interface SafeFetchOptions {
   maxBytes?: number;
   timeoutMs?: number;
   maxRedirects?: number;
+  accept?: string;
+  /** Also return the raw bytes and content type (for pictures). */
+  binary?: boolean;
   /** Tests only: resolver, address rule, port and CA for a local https server. */
   resolve?: LookupFn;
   isAllowed?: (address: string, family: number) => boolean;
@@ -124,7 +130,7 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
   };
 
   const once = (url: URL) =>
-    new Promise<{ status: number; location?: string; body: string }>((resolveP, reject) => {
+    new Promise<{ status: number; location?: string; body: string; bytes?: Buffer; contentType?: string }>((resolveP, reject) => {
       const host = url.hostname.replace(/^\[|\]$/g, "");
       if (net.isIP(host) && !isAllowed(host, net.isIP(host))) return reject(new FetchFailure(`${host} is not a public address`, true));
       const req = https.request(
@@ -140,7 +146,7 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
           signal: abort.signal,
           headers: {
             host: url.host,
-            accept: "application/json, text/plain;q=0.9, */*;q=0.1",
+            accept: opts.accept ?? "application/json, text/plain;q=0.9, */*;q=0.1",
             "accept-encoding": "identity",
             "user-agent": "tipjar-verifier/1 (+https://github.com/uptokendev/tipjar)",
           },
@@ -170,7 +176,10 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
               reject(new FetchFailure(`The file is bigger than ${Math.round(maxBytes / 1024)} KB`, true));
             } else chunks.push(c);
           });
-          res.on("end", () => resolveP({ status, body: Buffer.concat(chunks).toString("utf8") }));
+          res.on("end", () => {
+            const bytes = Buffer.concat(chunks);
+            resolveP({ status, body: bytes.toString("utf8"), ...(opts.binary ? { bytes, contentType: res.headers["content-type"] } : {}) });
+          });
           res.on("error", reject);
         },
       );
@@ -183,7 +192,9 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
     const site = url.hostname.replace(/^www\./, "");
     for (let hop = 0; ; hop++) {
       const r = await once(url);
-      if (r.location === undefined) return { status: r.status, body: r.body, url: url.toString() };
+      if (r.location === undefined) {
+        return { status: r.status, body: r.body, url: url.toString(), ...(r.bytes ? { bytes: r.bytes, contentType: r.contentType } : {}) };
+      }
       if (hop >= maxRedirects) throw new FetchFailure("The site redirected too many times", true);
       url = checkUrl(r.location, url.toString());
       if (url.hostname.replace(/^www\./, "") !== site) {

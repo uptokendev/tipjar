@@ -10,6 +10,7 @@ import type { Hex } from "viem";
 import { getAccount, getPublicClient, sendTransaction, switchChain, waitForTransactionReceipt } from "wagmi/actions";
 import { NETWORK, wagmiConfig } from "../config";
 import { TipCheckError } from "./errors";
+import { confirmSignature } from "./confirm";
 import type { SendStatus } from "./evm";
 
 const FRESH_MS = 15_000;
@@ -94,7 +95,7 @@ export async function sendSolanaBurn(args: {
   args.onSent?.(signature);
   onStatus("confirming");
   // Confirm against the blockhash the transaction carries, so a dropped one gives up when it expires.
-  const res = await connection.confirmTransaction({ signature, blockhash: quote.blockhash, lastValidBlockHeight: quote.lastValidBlockHeight }, "confirmed");
-  if (res.value.err) throw new TipCheckError("The transaction failed on chain. Nothing was bought.");
+  const res = await confirmSignature(connection, signature, quote.lastValidBlockHeight);
+  if (res.err) throw new TipCheckError("The transaction failed on chain. Nothing was bought.");
   return signature;
 }

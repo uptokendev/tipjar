@@ -15,6 +15,8 @@ import { readFileSync } from "node:fs";
 import { safeFetch, type FetchedFile } from "./safefetch.js";
 import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
+import { createShare } from "./share.js";
+import { serveWeb } from "./web.js";
 
 const config = loadConfig();
 const db = openPglite(process.env.PGLITE_DIR || undefined);
@@ -42,7 +44,10 @@ const fetchFile = devFilesPath
     }
   : (url: string) => safeFetch(url);
 const verifications = createVerificationService({ db, fetchFile, now: () => new Date() });
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens });
+const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
+const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
+// WEB_DIST: serve the built web app too, as the real server does.
+if (process.env.WEB_DIST) await serveWeb(app, process.env.WEB_DIST, share);
 // Claims whose tab was closed before the chain confirmed them.
 let rechecking = false;
 const recheck = setInterval(() => {

@@ -1,7 +1,9 @@
 /**
- * README badge: a flat two-part SVG in the common shields style, e.g. [ tip | $1.2k tipped ].
+ * README badge: a flat two-part SVG in the common shields style, e.g. [ (mug) beer | $1.2k from 312 ].
  * Text widths are estimated from Verdana 11px glyph widths, close enough for a badge.
  */
+
+import { BEER_COLORS, beerSvg } from "@tipjar/core";
 
 const WIDE = new Set("mwMW@%");
 const NARROW = new Set("ijlrtfI.,:;!' |()[]");
@@ -24,12 +26,21 @@ export function compactUsd(cents: number): string {
   return `$${shown}${unit}`;
 }
 
-export function badgeSvg(label: string, value: string, color = "#6d28d9"): string {
-  const pad = 6;
-  const lw = textWidth(label) + pad * 2;
-  const vw = textWidth(value) + pad * 2;
+/** The mug at badge size. Its dark lines would vanish on the dark half, so they are drawn light. */
+const ICON = beerSvg({ size: 13, attrs: 'x="6" y="2.5"' }).replaceAll(`stroke="${BEER_COLORS.ink}"`, 'stroke="#FFF8EC"');
+const ICON_WIDTH = 13 + 5;
+
+/** `value` is the total ("$1.2k from 312") or "buy one"; `found: false` draws the grey "not found". */
+export function badgeSvg(value: string, { found = true } = {}): string {
+  const pad = 7;
+  const label = "beer";
+  const tw = textWidth(label);
+  const lw = tw + ICON_WIDTH + pad * 2 - 1;
+  // Bold text on the value side is about a tenth wider.
+  const vw = Math.ceil(textWidth(value) * (found ? 1.1 : 1)) + pad * 2;
   const w = lw + vw;
-  const L = esc(label);
   const V = esc(value);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20" role="img" aria-label="${L}: ${V}"><title>${L}: ${V}</title><linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient><clipPath id="r"><rect width="${w}" height="20" rx="3" fill="#fff"/></clipPath><g clip-path="url(#r)"><rect width="${lw}" height="20" fill="#555"/><rect x="${lw}" width="${vw}" height="20" fill="${color}"/><rect width="${w}" height="20" fill="url(#s)"/></g><g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11"><text x="${lw / 2}" y="15" fill="#010101" fill-opacity=".3">${L}</text><text x="${lw / 2}" y="14">${L}</text><text x="${lw + vw / 2}" y="15" fill="#010101" fill-opacity=".3">${V}</text><text x="${lw + vw / 2}" y="14">${V}</text></g></svg>`;
+  const right = found ? BEER_COLORS.beer : "#9f9f9f";
+  const rightText = found ? BEER_COLORS.ink : "#fff";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20" role="img" aria-label="${label}: ${V}"><title>${label}: ${V}</title><clipPath id="r"><rect width="${w}" height="20" rx="5" fill="#fff"/></clipPath><g clip-path="url(#r)"><rect width="${lw}" height="20" fill="${BEER_COLORS.ink}"/><rect x="${lw}" width="${vw}" height="20" fill="${right}"/></g>${ICON}<g text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11"><text x="${6 + ICON_WIDTH + tw / 2}" y="14" fill="#FFF8EC">${label}</text><text x="${lw + vw / 2}" y="14" fill="${rightText}"${found ? ' font-weight="bold"' : ""}>${V}</text></g></svg>`;
 }

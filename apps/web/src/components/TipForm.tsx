@@ -31,6 +31,9 @@ import { usePrices } from "../hooks/usePrices";
 import { friendlyError } from "../send/errors";
 import { sendEvmTip, type SendStatus } from "../send/evm";
 import { sendSolanaTip } from "../send/solana";
+import { Beer, PRESET_MUGS } from "./Beer";
+import { HostBeer } from "./HostBeer";
+import { aDollars, dollars } from "./TipFeed";
 
 /** Default chain: the cheapest network fee first. */
 const CHEAP_ORDER: ChainKey[] = ["base", "arbitrum", "solana", "bnb", "robinhood", "ethereum"];
@@ -162,7 +165,11 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
         claimed.current = { chain, tx, name: nameCheck.text, message: messageCheck.text };
         setRecord({ status: "unknown" });
         claimTip({ slug: jar.slug, chain, tx, name: nameCheck.text, message: messageCheck.text })
-          .then((r) => setRecord({ status: r.status, reason: r.reason }))
+          .then((r) => {
+            setRecord({ status: r.status, reason: r.reason });
+            // Confirmed at once: the follow-up polling never runs, so refresh the totals and list here.
+            if (r.status === "confirmed") void queryClient.invalidateQueries({ queryKey: ["tips", jar.slug] });
+          })
           .catch(() => {});
       };
       const tx =
@@ -177,9 +184,10 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
 
   if (phase.kind === "done") {
     const jarUrl = `${window.location.origin}/${jar.slug}`;
-    const share = `https://x.com/intent/post?text=${encodeURIComponent(`I just tipped ${jar.name}.`)}&url=${encodeURIComponent(jarUrl)}`;
+    const share = `https://x.com/intent/post?text=${encodeURIComponent(`I just bought ${jar.name} a beer.`)}&url=${encodeURIComponent(jarUrl)}`;
     return (
-      <div className="card done">
+      <div className="done">
+        <Beer size={96} />
         <h2>Thank you</h2>
         <p>
           {formatCents(phase.cents)} in {phase.symbol} reached {jar.name} on {networkInfo(phase.chain, NETWORK).name}.
@@ -187,10 +195,10 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
         {recordable && record && (
           <p className="muted small">
             {record.status === "confirmed"
-              ? "Your tip is on the jar's list of tips."
+              ? "Your beer is listed on the jar."
               : record.status === "rejected"
-                ? `Not added to the jar's list of tips: ${record.reason ?? "the check failed"}. The tip itself went through.`
-                : "Adding it to the jar's list of tips…"}
+                ? `Not added to the jar's list: ${record.reason ?? "the check failed"}. The payment itself went through.`
+                : "Adding it to the jar's list…"}
           </p>
         )}
         <a href={explorerTxUrl(phase.chain, NETWORK, phase.tx)} target="_blank" rel="noreferrer">
@@ -202,8 +210,9 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
           </a>
         )}
         <button className="button secondary" onClick={() => setPhase({ kind: "idle" })}>
-          Send another tip
+          Buy another beer
         </button>
+        <HostBeer current={jar.slug} />
       </div>
     );
   }
@@ -215,32 +224,37 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
   const solWallets = sol.wallets.filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable);
 
   return (
-    <div className="card">
-      <h2>Send a tip</h2>
+    <div className="buy-form">
+      <h2 className="form-title">Buy a beer</h2>
+      <p className="intro">Pick a beer. It goes to the {jar.name} wallet in one transaction.</p>
 
       <div className="label">Amount</div>
-      <div className="chips">
-        {PRESET_TIPS_CENTS.map((c) => (
-          <button key={String(c)} className={`chip ${presetCents === c ? "on" : ""}`} onClick={() => { setPresetCents(c); setCustom(""); }} disabled={busy}>
-            {formatCents(c).replace(".00", "")}
+      <div className="amounts">
+        {PRESET_TIPS_CENTS.map((c, i) => (
+          <button type="button" key={String(c)} className={`amount ${presetCents === c ? "on" : ""}`} aria-pressed={presetCents === c} onClick={() => { setPresetCents(c); setCustom(""); }} disabled={busy}>
+            <Beer {...PRESET_MUGS[i]} />
+            <span>{dollars(c)}</span>
           </button>
         ))}
-        <input
-          className={`chip-input ${presetCents === null ? "on" : ""}`}
-          inputMode="decimal"
-          placeholder="Other $"
-          value={custom}
-          disabled={busy}
-          onFocus={() => setPresetCents(null)}
-          onChange={(e) => { setPresetCents(null); setCustom(e.target.value); }}
-        />
+        <label className={`amount other ${presetCents === null ? "on" : ""}`}>
+          <Beer size={38} level={0.5} />
+          <input
+            inputMode="decimal"
+            placeholder="Other"
+            aria-label="Other amount in dollars"
+            value={custom}
+            disabled={busy}
+            onFocus={() => setPresetCents(null)}
+            onChange={(e) => { setPresetCents(null); setCustom(e.target.value); }}
+          />
+        </label>
       </div>
       {amountError && presetCents === null && custom && <div className="hint error">{amountError}</div>}
 
       <div className="label">Network</div>
       <div className="chips">
         {chains.map((c) => (
-          <button key={c} className={`chip ${chain === c ? "on" : ""}`} onClick={() => setChain(c)} disabled={busy}>
+          <button key={c} className={`chip ${chain === c ? "on" : ""}`} aria-pressed={chain === c} onClick={() => setChain(c)} disabled={busy}>
             {networkInfo(c, NETWORK).name}
           </button>
         ))}
@@ -251,7 +265,7 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
         {assets.map((a) => {
           const noPrice = !a.usdPegged && !priceOf(chain);
           return (
-            <button key={a.id} className={`chip ${asset.id === a.id ? "on" : ""}`} onClick={() => setAssetId(a.id)} disabled={busy || noPrice} title={noPrice ? "No price right now" : undefined}>
+            <button key={a.id} className={`chip ${asset.id === a.id ? "on" : ""}`} aria-pressed={asset.id === a.id} onClick={() => setAssetId(a.id)} disabled={busy || noPrice} title={noPrice ? "No price right now" : undefined}>
               {a.symbol}
             </button>
           );
@@ -263,7 +277,7 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
         <>
           <label className="field">
             <span className="label">Your name (optional)</span>
-            <input value={tipName} maxLength={TIP_NAME_MAX * 2} disabled={busy} placeholder="Shown with your tip" onChange={(e) => setTipName(e.target.value)} />
+            <input value={tipName} maxLength={TIP_NAME_MAX * 2} disabled={busy} placeholder="Shown with your beer" onChange={(e) => setTipName(e.target.value)} />
           </label>
           <label className="field">
             <span className="label">
@@ -297,7 +311,9 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
 
       {!connected ? (
         <div className="connect">
-          <div className="label">Connect a {kind === "evm" ? "wallet" : "Solana wallet"}</div>
+          <div className="connect-title">
+            Connect a {kind === "evm" ? "wallet" : "Solana wallet"} to buy {jar.name} {cents !== null && !amountError ? aDollars(cents) : "a"} beer
+          </div>
           <div className="chips">
             {kind === "evm"
               ? evmConnectors.map((c) => (
@@ -325,7 +341,7 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
                 : phase.status === "wallet"
                   ? "Approve in your wallet…"
                   : "Confirming…"
-              : `Send ${cents !== null && !amountError ? formatCents(cents) : ""} in ${asset.symbol}`}
+              : `Buy ${jar.name} ${cents !== null && !amountError ? aDollars(cents) : "a"} beer`}
           </button>
           <div className="hint">
             From <span className="mono">{fromAddress ? short(fromAddress) : ""}</span>{" "}
@@ -336,7 +352,8 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
         </>
       )}
 
-      {phase.kind === "error" && <div className="hint error">{phase.message}</div>}
+      {connected ? null : <div className="hint center">It goes straight from your wallet to theirs.</div>}
+      {phase.kind === "error" && <div className="hint error" role="alert">{phase.message}</div>}
     </div>
   );
 }

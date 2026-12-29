@@ -1,5 +1,5 @@
 /**
- * The chains a jar can receive tips on.
+ * The chains a jar can receive beers (tips) on.
  *
  * Every chain has a mainnet and a testnet entry. An instance runs on one network
  * (see `Network`); the same jar config works on both because wallets are addresses,

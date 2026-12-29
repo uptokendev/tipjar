@@ -1,6 +1,12 @@
 import type { ChainKey, Jar, ProofAction, ProofKind } from "@tipjar/core";
 
-export const API_URL = ((import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:8787").replace(/\/+$/, "");
+/**
+ * The API. Unset in a production build: the API serves this site, so it is this origin.
+ * In development the API runs on its own port.
+ */
+export const API_URL = (
+  (import.meta.env.VITE_API_URL as string | undefined) || (import.meta.env.DEV ? "http://localhost:8787" : window.location.origin)
+).replace(/\/+$/, "");
 
 /** A website or GitHub repo that has proven, with a file, that this jar is theirs. */
 export interface PublicVerification {

@@ -10,7 +10,7 @@ describe("Solana proofs", () => {
     identity[0] = 1;
     const address = new PublicKey(identity).toBase58();
     const sig = Buffer.concat([Buffer.from(identity), Buffer.alloc(32)]).toString("base64");
-    expect(() => verifySolanaProof({ address, message: "anything at all", signature: sig })).toThrow(/cannot receive tips/);
+    expect(() => verifySolanaProof({ address, message: "anything at all", signature: sig })).toThrow(/cannot receive beers/);
   });
 
   it("refuses a wrong-length signature", () => {
@@ -20,7 +20,7 @@ describe("Solana proofs", () => {
 
 describe("config", () => {
   it("on mainnet, refuses to start without our own RPCs for contract-wallet and tip checks", () => {
-    const base = { NETWORK: "mainnet", WEB_ORIGINS: "https://tip.memewar.zone" };
+    const base = { NETWORK: "mainnet", WEB_ORIGINS: "https://beer.memewar.zone" };
     const evm = { RPC_ETHEREUM: "https://a", RPC_BASE: "https://b", RPC_ARBITRUM: "https://c", RPC_BNB: "https://d", RPC_ROBINHOOD: "https://e" };
     expect(() => loadConfig(base)).toThrow(/RPC_ETHEREUM, RPC_BASE, RPC_ARBITRUM, RPC_BNB, RPC_ROBINHOOD, RPC_SOLANA/);
     expect(() => loadConfig({ ...base, ...evm })).toThrow(/: RPC_SOLANA$/);

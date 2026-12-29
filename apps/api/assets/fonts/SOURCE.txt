@@ -1,0 +1,10 @@
+Fonts for the link preview card, both under the SIL Open Font License 1.1 (see the OFL files).
+
+From https://github.com/google/fonts (ofl/bricolagegrotesque and ofl/inter). The files there are
+variable fonts, which the card renderer cannot use, so these are fixed instances made with
+fontTools (varLib.instancer):
+
+  BricolageGrotesque-ExtraBold.ttf   wght 800, opsz 96, wdth 100
+  BricolageGrotesque-SemiBold.ttf    wght 600, opsz 36, wdth 100
+  Inter-Bold.ttf                     wght 700, opsz 24
+  Inter-SemiBold.ttf                 wght 600, opsz 24

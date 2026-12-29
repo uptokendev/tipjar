@@ -27,6 +27,7 @@ import { useQuery } from "@tanstack/react-query";
 import { checkSlug, createChallenge, createJar, getTokenInfo, updateJar, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
+import { Beer } from "./Beer";
 import { ShareJar } from "./ShareJar";
 import { TipMessages } from "./TipMessages";
 import { VerifyJar } from "./VerifyJar";
@@ -205,15 +206,19 @@ export function JarEditor(props: Props) {
   if (created) {
     return (
       <>
-        <div className="card done">
-          <h2>Your tip jar is live</h2>
-          <p>Share the link, or put the badge in your README and the button on your site. Anyone can tip {created.name} from $1.</p>
-          <ShareJar slug={created.slug} />
+        <div className="card done narrow">
+          <Beer size={96} />
+          <h1>Your jar is live</h1>
+          <p>Share the link, or put the badge in your README and the button on your site. Anyone can buy {created.name} a beer from $1.</p>
           <a className="button primary" href={`/${created.slug}`}>
             Open the jar
           </a>
+          <a href={`/${created.slug}/share`}>Open the share page later</a>
         </div>
-        <VerifyJar jar={created} />
+        <ShareJar jar={created} />
+        <div className="editor">
+          <VerifyJar jar={created} />
+        </div>
       </>
     );
   }
@@ -240,9 +245,9 @@ export function JarEditor(props: Props) {
   };
 
   return (
-    <>
-      <div className="card">
-        <h1>{props.mode === "create" ? "Create a tip jar" : `Change ${initial!.name}`}</h1>
+    <div className="editor">
+      <div className="card shadow">
+        <h1>{props.mode === "create" ? "Make your own jar" : `Change ${initial!.name}`}</h1>
         {props.mode === "edit" && (
           <p className="muted">
             Sign with a wallet that is on this jar now. A wallet you add must sign too. If you change a receiving wallet, the jar
@@ -299,8 +304,8 @@ export function JarEditor(props: Props) {
       </div>
 
       <div className="card">
-        <h2>Wallets that receive tips</h2>
-        <p className="muted small">Add at least one. Tips go straight to these wallets. Each wallet signs one free message to prove it is yours.</p>
+        <h2>Wallets that receive beers</h2>
+        <p className="muted small">Add at least one. Beers go straight to these wallets. Each wallet signs one free message to prove it is yours.</p>
 
         <div className="label">EVM wallet (Ethereum, Base, Arbitrum, BNB Chain, Robinhood Chain)</div>
         {evmWallet ? (
@@ -394,7 +399,7 @@ export function JarEditor(props: Props) {
       <div className="card">
         <h2>Buy & burn (optional)</h2>
         <p className="muted small">
-          Let tippers buy your token and burn it in the same transaction, instead of (or next to) tipping your wallets. It is a real
+          Let people buy your token and burn it in the same transaction, instead of (or next to) buying you a beer. It is a real
           buy, so it shows on the chart. Nobody receives the tokens and there is no fee.
         </p>
         <label className="check-row">
@@ -405,7 +410,7 @@ export function JarEditor(props: Props) {
             <div className="label">Network of the token</div>
             <div className="chips">
               {CHAIN_KEYS.map((c) => (
-                <button key={c} className={`chip ${burnChain === c ? "on" : ""}`} onClick={() => setBurnChain(c)}>
+                <button key={c} className={`chip ${burnChain === c ? "on" : ""}`} aria-pressed={burnChain === c} onClick={() => setBurnChain(c)}>
                   {networkInfo(c, NETWORK).name}
                 </button>
               ))}
@@ -421,10 +426,10 @@ export function JarEditor(props: Props) {
               </div>
             )}
             <label className="check-row">
-              <input type="checkbox" checked={tipsOff} onChange={(e) => setTipsOff(e.target.checked)} /> Only Buy & burn: switch plain tips off
+              <input type="checkbox" checked={tipsOff} onChange={(e) => setTipsOff(e.target.checked)} /> Only Buy & burn: switch plain beers off
             </label>
             <div className="hint">
-              Tippers see "This project has not proven it owns this token" unless your tipjar.json lists it. The Verify card below gives
+              People see "This project has not proven it owns this token" unless your tipjar.json lists it. The Verify card below gives
               the file with the token in it.
             </div>
           </>
@@ -469,12 +474,10 @@ export function JarEditor(props: Props) {
         <>
           <VerifyJar jar={props.jar} />
           <TipMessages jar={props.jar} />
-          <div className="card">
-            <h2>Share your jar</h2>
-            <ShareJar slug={props.jar.slug} />
-          </div>
+          <h2 className="section-title">Share your jar</h2>
+          <ShareJar jar={props.jar} />
         </>
       )}
-    </>
+    </div>
   );
 }

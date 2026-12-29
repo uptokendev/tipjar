@@ -4,6 +4,10 @@ export interface Config {
   network: Network;
   /** Allowed web origins. Proof messages are bound to the requesting one. */
   webOrigins: string[];
+  /** Origin of the public site, for links in previews and on the preview picture. */
+  publicUrl: string;
+  /** Most RPC calls a minute the browser proxy passes on, all visitors together. */
+  rpcProxyPerMinute: number;
   port: number;
   trustProxy: boolean;
   rpcOverrides: Partial<Record<ChainKey, string>>;
@@ -36,6 +40,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     network,
     webOrigins,
+    publicUrl: env.PUBLIC_URL ? new URL(env.PUBLIC_URL).origin : webOrigins[0]!,
+    rpcProxyPerMinute: Math.max(60, Number(env.RPC_PROXY_PER_MINUTE) || 3000),
     port: Number(env.PORT ?? 8787),
     trustProxy: env.TRUST_PROXY === "1",
     rpcOverrides,

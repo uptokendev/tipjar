@@ -10,3 +10,4 @@ export * from "./verify.js";
 export * from "./tiptext.js";
 export * from "./jarfile.js";
 export * from "./burn.js";
+export * from "./beer.js";

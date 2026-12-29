@@ -36,7 +36,9 @@ import { usePrices } from "../hooks/usePrices";
 import { isFresh, quoteEvmBurn, quoteSolanaBurn, sendEvmBurn, sendSolanaBurn } from "../send/burn";
 import { friendlyError } from "../send/errors";
 import type { SendStatus } from "../send/evm";
-import { compactUnits } from "./TipFeed";
+import { Beer, PRESET_MUGS } from "./Beer";
+import { HostBeer } from "./HostBeer";
+import { compactUnits, dollars } from "./TipFeed";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
@@ -161,7 +163,11 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
         claimed.current = { tx, name: text.name, message: text.message };
         setRecord({ status: "unknown" });
         claimTip({ slug, chain, tx, kind: "burn", name: text.name, message: text.message })
-          .then((r) => setRecord({ status: r.status, reason: r.reason }))
+          .then((r) => {
+            setRecord({ status: r.status, reason: r.reason });
+            // Confirmed at once: the follow-up polling never runs, so refresh the totals and list here.
+            if (r.status === "confirmed") void queryClient.invalidateQueries({ queryKey: ["tips", slug] });
+          })
           .catch(() => {});
       };
       // Use the shown price if it is fresh and for this amount; else build it again.
@@ -184,7 +190,8 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
 
   if (phase.kind === "done") {
     return (
-      <div className="card done">
+      <div className="done">
+        <Beer size={96} />
         <h2>Burned</h2>
         <p>
           You bought {symbol} for {formatCents(phase.cents)} and burned at least {compactUnits(phase.burned, decimals)} of it for {jarName}.
@@ -204,6 +211,7 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
         <button className="button secondary" onClick={() => setPhase({ kind: "idle" })}>
           Burn more
         </button>
+        <HostBeer current={slug} />
       </div>
     );
   }
@@ -216,10 +224,10 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
   const burnAt = quote.data?.evm?.minOut ?? quote.data?.sol?.burnAmount;
 
   return (
-    <div className="card">
-      <h2>Buy & burn</h2>
-      <p className="muted small">
-        Your tip buys {symbol} on {networkInfo(chain, NETWORK).name} and burns it in the same transaction. Nobody receives the tokens.
+    <div className="buy-form">
+      <h2 className="form-title">Buy & burn</h2>
+      <p className="intro">
+        Your beer money buys {symbol} on {networkInfo(chain, NETWORK).name} and burns it in the same transaction. Nobody receives the tokens.
       </p>
       {!proven && <div className="warn">This project has not proven it owns this token.</div>}
       {!supported && <div className="hint">Buy & burn runs on mainnet only. This is the testnet site.</div>}
@@ -230,19 +238,30 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
       )}
 
       <div className="label">Amount</div>
-      <div className="chips">
-        {PRESET_TIPS_CENTS.map((c) => (
-          <button key={String(c)} className={`chip ${presetCents === c ? "on" : ""}`} disabled={busy} onClick={() => { setPresetCents(c); setCustom(""); }}>
-            {formatCents(c).replace(".00", "")}
+      <div className="amounts">
+        {PRESET_TIPS_CENTS.map((c, i) => (
+          <button type="button" key={String(c)} className={`amount ${presetCents === c ? "on" : ""}`} aria-pressed={presetCents === c} onClick={() => { setPresetCents(c); setCustom(""); }} disabled={busy}>
+            <Beer {...PRESET_MUGS[i]} />
+            <span>{dollars(c)}</span>
           </button>
         ))}
-        <input className={`chip-input ${presetCents === null ? "on" : ""}`} inputMode="decimal" placeholder="Other $" value={custom} disabled={busy} onFocus={() => setPresetCents(null)} onChange={(e) => { setPresetCents(null); setCustom(e.target.value); }} />
+        <label className={`amount other ${presetCents === null ? "on" : ""}`}>
+          <Beer size={38} level={0.5} />
+          <input
+            inputMode="decimal"
+            placeholder="Other"
+            aria-label="Other amount in dollars"
+            value={custom}
+            disabled={busy}
+            onFocus={() => setPresetCents(null)}
+            onChange={(e) => { setPresetCents(null); setCustom(e.target.value); }}
+          />
+        </label>
       </div>
-
       <div className="label">Pay with</div>
       <div className="chips">
         {assets.map((a) => (
-          <button key={a.id} className={`chip ${asset.id === a.id ? "on" : ""}`} disabled={busy || (!a.usdPegged && !priceOf(chain))} onClick={() => setAssetId(a.id)}>
+          <button key={a.id} className={`chip ${asset.id === a.id ? "on" : ""}`} aria-pressed={asset.id === a.id} disabled={busy || (!a.usdPegged && !priceOf(chain))} onClick={() => setAssetId(a.id)}>
             {a.symbol}
           </button>
         ))}
@@ -286,7 +305,7 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
 
       {!connected ? (
         <div className="connect">
-          <div className="label">Connect a {kind === "evm" ? "wallet" : "Solana wallet"}</div>
+          <div className="connect-title">Connect a {kind === "evm" ? "wallet" : "Solana wallet"} to buy and burn</div>
           <div className="chips">
             {kind === "evm"
               ? evmConnectors.map((c) => (
@@ -312,7 +331,7 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
                 : phase.status === "wallet"
                   ? "Approve in your wallet…"
                   : "Confirming…"
-              : `Buy & burn ${cents !== null && !amountError ? formatCents(cents) : ""} of ${symbol}`}
+              : `Buy & burn ${cents !== null && !amountError ? dollars(cents) : ""} of ${symbol}`}
           </button>
           <div className="hint">
             From <span className="mono">{from ? short(from) : ""}</span>{" "}
@@ -322,7 +341,7 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
           </div>
         </>
       )}
-      {phase.kind === "error" && <div className="hint error">{phase.message}</div>}
+      {phase.kind === "error" && <div className="hint error" role="alert">{phase.message}</div>}
     </div>
   );
 }

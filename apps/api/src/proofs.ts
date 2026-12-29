@@ -93,7 +93,7 @@ export function verifySolanaProof(args: { address: string; message: string; sign
   // and nobody can spend from them. Refuse them, and verify with strict RFC 8032 rules.
   let ok = false;
   try {
-    if (ed25519.ExtendedPoint.fromHex(key.toBytes()).isSmallOrder()) throw new ProofError("That Solana address cannot receive tips");
+    if (ed25519.ExtendedPoint.fromHex(key.toBytes()).isSmallOrder()) throw new ProofError("That Solana address cannot receive beers");
     ok = ed25519.verify(sig, new TextEncoder().encode(args.message), key.toBytes(), { zip215: false });
   } catch (e) {
     if (e instanceof ProofError) throw e;

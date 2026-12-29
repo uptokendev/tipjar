@@ -7,11 +7,17 @@ import { chainlinkPrices, createTipService, rpcTipChecker } from "./tips.js";
 import { safeFetch } from "./safefetch.js";
 import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
+import { serveWeb } from "./web.js";
+import { createShare } from "./share.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is not set");
 
 const config = loadConfig();
+if (config.network === "mainnet" && !config.trustProxy) {
+  // Behind a proxy (Coolify, Traefik, nginx) every visitor then looks like the proxy: one shared limit.
+  console.warn("TRUST_PROXY is not 1: rate limits see the proxy's address, not the visitor's. Set TRUST_PROXY=1 behind a reverse proxy.");
+}
 const db = pgDb(databaseUrl);
 const applied = await migrate(db);
 if (applied.length) console.log(`migrations applied: ${applied.join(", ")}`);
@@ -30,7 +36,8 @@ const tips = createTipService({
   now: () => new Date(),
 });
 const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date() });
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens });
+const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
+const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
 // Claims whose tab was closed before the chain confirmed them.
 let rechecking = false;
 const recheck = setInterval(() => {
@@ -51,6 +58,11 @@ const reverify = setInterval(() => {
     .catch((e) => console.error("verification recheck", e))
     .finally(() => (verifying = false));
 }, 60_000);
+// WEB_DIST: the built web app (apps/web/dist). Set, the API serves the whole site from one origin.
+if (process.env.WEB_DIST) {
+  await serveWeb(app, process.env.WEB_DIST, share);
+  console.log(`serving the web app from ${process.env.WEB_DIST}`);
+}
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`tipjar api on :${info.port} (${config.network}), web origins: ${config.webOrigins.join(", ")}`);
 });

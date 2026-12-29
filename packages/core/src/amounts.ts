@@ -36,8 +36,8 @@ export function formatCents(cents: bigint): string {
 }
 
 export function assertTipCents(cents: bigint): void {
-  if (cents < MIN_TIP_CENTS) throw new AmountError(`The smallest tip is ${formatCents(MIN_TIP_CENTS)}`);
-  if (cents > MAX_TIP_CENTS) throw new AmountError(`The largest tip is ${formatCents(MAX_TIP_CENTS)}`);
+  if (cents < MIN_TIP_CENTS) throw new AmountError(`The smallest beer is ${formatCents(MIN_TIP_CENTS)}`);
+  if (cents > MAX_TIP_CENTS) throw new AmountError(`The largest beer is ${formatCents(MAX_TIP_CENTS)}`);
 }
 
 /** A USD price: value = price * 10^expo (Chainlink USD feeds: expo = -8). */

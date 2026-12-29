@@ -172,7 +172,7 @@ describe("reading a Solana tip back from chain (what the API records)", () => {
     const jar = Keypair.generate().publicKey.toBase58();
     const other = Keypair.generate().publicKey.toBase58();
     const toOther = await sendTip(classic, other, 1_000_000n);
-    expect(await check(toOther.sig, jar)).toMatchObject({ status: "rejected", reason: "This transaction is not a tip to this jar" });
+    expect(await check(toOther.sig, jar)).toMatchObject({ status: "rejected", reason: "This transaction is not a beer for this jar" });
     const spl = await sendTip(classic, jar, 1_000_000n);
     expect(await check(spl.sig, jar, [nativeAsset("solana"), t22])).toMatchObject({ status: "rejected" });
   });
@@ -193,7 +193,7 @@ describe("reading a Solana tip back from chain (what the API records)", () => {
     expect(await check(sig, jar)).toMatchObject({ status: "rejected", reason: "This transaction pays the jar in more than one coin" });
 
     const toSomeone = await sendTip(nativeAsset("solana"), jar, 1_000_000n);
-    expect(await check(toSomeone.sig, tipper.publicKey.toBase58())).toMatchObject({ status: "rejected", reason: "A wallet cannot tip itself" });
+    expect(await check(toSomeone.sig, tipper.publicKey.toBase58())).toMatchObject({ status: "rejected", reason: "A wallet cannot buy itself a beer" });
   });
 
   it("a transaction the jar wallet signed does not count (money in and straight out)", async () => {

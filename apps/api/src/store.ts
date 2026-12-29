@@ -69,6 +69,15 @@ export async function getJarById(q: Queryable, id: string): Promise<JarRow | nul
   return rows[0] ?? null;
 }
 
+/** Jars whose Buy & burn token is this one, newest first. `token` as parseJarBurn returns it. */
+export async function jarsByBurnToken(q: Queryable, chain: string, token: string, limit = 20): Promise<JarRow[]> {
+  const { rows } = await q.query<JarRow>(
+    "select * from jars where burn ->> 'chain' = $1 and burn ->> 'token' = $2 order by created_at desc, id desc limit $3",
+    [chain, token, limit],
+  );
+  return rows;
+}
+
 const jarColumns = (jar: Jar) => [
   jar.name,
   jar.description ?? null,

@@ -16,8 +16,9 @@
  *   once per 30 s per jar, 10 per 10 minutes per caller), so a file put up a moment ago counts.
  */
 
-import { jarAddressKey, matchJarFile, tokenKey, verifySources, type VerifyKind, type VerifySource } from "@tipjar/core";
+import { CHAINS, jarAddressKey, jarRecipient, matchJarFile, tokenKey, verifySources, type Jar, type VerifyKind, type VerifySource } from "@tipjar/core";
 import type { Db } from "./db.js";
+import { noOwnerRegistry, type OwnerRegistry } from "./owners.js";
 import { FetchFailure, type FetchedFile } from "./safefetch.js";
 import { getJarById, rowToJar, type JarRow } from "./store.js";
 
@@ -59,6 +60,8 @@ export interface VerificationStatus {
   checkedAt: string | null;
 }
 
+export type BurnProof = "file" | "registry";
+
 export type FileFetcher = (url: string) => Promise<FetchedFile>;
 
 export interface VerificationService {
@@ -69,15 +72,20 @@ export interface VerificationService {
   /** Tests: waits for every checkLater. */
   settled(): Promise<void>;
   publicFor(row: JarRow): Promise<PublicVerification[]>;
-  /** Is the jar's Buy & burn token listed in a tipjar.json that verifies the jar now? */
-  burnProven(row: JarRow): Promise<boolean>;
+  /**
+   * Why the jar's Buy & burn token counts as the jar's own: "file" (listed in a tipjar.json
+   * that verifies the jar now), "registry" (the owner registry names one of the jar's wallets
+   * as its owner), or null (not proven, or no token).
+   */
+  burnProof(row: JarRow): Promise<BurnProof | null>;
   statusFor(row: JarRow): Promise<VerificationStatus[]>;
   /** One pass of the background loop. Returns how many jars it checked. */
   recheckDue(limit?: number): Promise<number>;
 }
 
-export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher; now: () => Date }): VerificationService {
+export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher; now: () => Date; ownerRegistry?: OwnerRegistry }): VerificationService {
   const { db, fetchFile, now } = deps;
+  const ownerRegistry = deps.ownerRegistry ?? noOwnerRegistry;
   const inflight = new Set<Promise<unknown>>();
   const cache = new Map<string, { at: number; file: Promise<FetchedFile> }>();
 
@@ -184,6 +192,17 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
     return statusFor(row);
   }
 
+  /** Does the registry name the jar's wallet on the token's chain as an owner of the token? */
+  async function ownsToken(jar: Jar): Promise<boolean> {
+    const { chain, token } = jar.burn!;
+    // Only a wallet the jar has on the token's own chain: an EVM address listed for Base says
+    // nothing about the same address on a chain the jar does not list.
+    const wallet = jarRecipient(jar, chain);
+    if (!wallet) return false;
+    const same = (address: string) => (CHAINS[chain].kind === "evm" ? address.toLowerCase() === wallet.toLowerCase() : address === wallet);
+    return (await ownerRegistry.owners(chain, token)).some((o) => same(o.address));
+  }
+
   return {
     checkJar: (row, opts) => checkJar(row, opts?.fresh ?? false),
     checkLater(row) {
@@ -206,16 +225,18 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
       return out;
     },
     statusFor,
-    async burnProven(row) {
+    async burnProof(row) {
       const jar = rowToJar(row);
-      if (!jar.burn) return false;
+      if (!jar.burn) return null;
       const key = tokenKey(jar.burn.chain, jar.burn.token);
       const rows = await rowsFor(row.id);
       const t = now();
-      return verifySources(jar).some((source) => {
+      const inFile = verifySources(jar).some((source) => {
         const v = rows.find((r) => r.kind === source.kind);
         return !!v && shown(v, source, row, t) && v.tokens.includes(key);
       });
+      if (inFile) return "file";
+      return (await ownsToken(jar)) ? "registry" : null;
     },
     async recheckDue(limit = 20) {
       const t = now().getTime();

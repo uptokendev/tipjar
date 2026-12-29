@@ -59,7 +59,7 @@ function Totals({ jar }: { jar: Jar }) {
   );
 }
 
-export function JarPage({ jar, walletsChangedAt, verified, burnProven }: { jar: Jar; walletsChangedAt?: string | null; verified?: PublicVerification[]; burnProven?: boolean }) {
+export function JarPage({ jar, walletsChangedAt, verified, burnProven, tipsAllowed }: { jar: Jar; walletsChangedAt?: string | null; verified?: PublicVerification[]; burnProven?: boolean; tipsAllowed?: boolean }) {
   // Founder 2026-12-29: two buttons, "Buy a beer" and "Buy & burn"; a jar can switch plain tips off.
   // ?mode=burn (website buttons in burn mode) opens on the Buy & burn tab.
   const [mode, setMode] = useState<"tip" | "burn">(() =>
@@ -68,6 +68,17 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven }: { jar: 
   const changedDaysAgo = walletsChangedAt ? Math.floor((Date.now() - new Date(walletsChangedAt).getTime()) / DAY) : null;
   const links = Object.entries(jar.links ?? {}).filter(([, v]) => v) as [string, string][];
   const chains = jarChains(jar);
+  // The jar offers beers, but its coin's owner is not verified yet: Buy & burn only for now.
+  const ownerPending = !!jar.burn && !jar.burn.tipsOff && tipsAllowed === false;
+  const tabs = !!jar.burn && !jar.burn.tipsOff && !ownerPending;
+  const shown = jar.burn && !tabs ? "burn" : mode;
+  // The same token lookup the Buy & burn form uses.
+  const token = useQuery({
+    queryKey: ["token", jar.burn?.chain, jar.burn?.token],
+    queryFn: () => getTokenInfo(jar.burn!.chain, jar.burn!.token),
+    enabled: ownerPending,
+    staleTime: 5 * 60_000,
+  });
   return (
     <div className="jar-page">
       <div className="card shadow jar-head">
@@ -105,6 +116,11 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven }: { jar: 
           </div>
         )}
         {jar.slug !== "preview" && <Totals jar={jar} />}
+        {ownerPending && (
+          <p className="muted small">
+            Beers to this jar's wallet open once the owner is verified for {token.data?.symbol ?? "its coin"}. Until then you can buy and burn it.
+          </p>
+        )}
       </div>
       <div className="jar-buy">
         {changedDaysAgo !== null && changedDaysAgo < 7 && (
@@ -114,8 +130,8 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven }: { jar: 
             address below with them before you buy a beer.
           </div>
         )}
-        <div className={`card buy-card${jar.burn && !jar.burn.tipsOff ? " has-tabs" : ""}`}>
-          {jar.burn && !jar.burn.tipsOff && (
+        <div className={`card buy-card${tabs ? " has-tabs" : ""}`}>
+          {tabs && (
             <div className="mode-switch">
               <button type="button" aria-pressed={mode === "tip"} onClick={() => setMode("tip")}>
                 Buy a beer
@@ -125,7 +141,7 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven }: { jar: 
               </button>
             </div>
           )}
-          {mode === "burn" && jar.burn ? (
+          {shown === "burn" && jar.burn ? (
             <BurnForm slug={jar.slug} burn={jar.burn} proven={!!burnProven} jarName={jar.name} />
           ) : (
             chains.length > 0 && <TipForm jar={jar} chains={chains} />

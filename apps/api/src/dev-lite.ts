@@ -17,6 +17,7 @@ import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
 import { createShare } from "./share.js";
 import { serveWeb } from "./web.js";
+import { createOwnerRegistry } from "./owners.js";
 
 const config = loadConfig();
 const db = openPglite(process.env.PGLITE_DIR || undefined);
@@ -43,7 +44,8 @@ const fetchFile = devFilesPath
       return url in files ? { status: 200, body: files[url]!, url } : { status: 404, body: "", url };
     }
   : (url: string) => safeFetch(url);
-const verifications = createVerificationService({ db, fetchFile, now: () => new Date() });
+const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl }) : undefined;
+const verifications = createVerificationService({ db, fetchFile, now: () => new Date(), ownerRegistry });
 const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
 const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
 // WEB_DIST: serve the built web app too, as the real server does.

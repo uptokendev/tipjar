@@ -8,6 +8,7 @@ import { safeFetch } from "./safefetch.js";
 import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
 import { serveWeb } from "./web.js";
+import { createOwnerRegistry } from "./owners.js";
 import { createShare } from "./share.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -35,7 +36,8 @@ const tips = createTipService({
   network: config.network,
   now: () => new Date(),
 });
-const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date() });
+const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl }) : undefined;
+const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date(), ownerRegistry });
 const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
 const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
 // Claims whose tab was closed before the chain confirmed them.

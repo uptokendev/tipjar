@@ -14,6 +14,7 @@ import { createTipService, type TipChecker } from "../src/tips.js";
 import { createRpcProxy } from "../src/rpcproxy.js";
 import { createShare } from "../src/share.js";
 import type { LogoFetcher } from "../src/logo.js";
+import type { OwnerRegistry } from "../src/owners.js";
 import type { FetchedFile } from "../src/safefetch.js";
 import { createVerificationService, type FileFetcher } from "../src/verifications.js";
 
@@ -37,7 +38,7 @@ export function solanaSigner(): Signer {
   };
 }
 
-export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher; fetchLogo?: LogoFetcher } = {}) {
+export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher; fetchLogo?: LogoFetcher; ownerRegistry?: OwnerRegistry } = {}) {
   // TEST_DATABASE_URL runs the same tests on a real Postgres with the production driver.
   // The schema is wiped first, so point it only at a throwaway database.
   let db: Db;
@@ -96,6 +97,7 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
   const fetched: string[] = [];
   const verifications = createVerificationService({
     db,
+    ownerRegistry: opts.ownerRegistry,
     now: clock.now,
     fetchFile:
       opts.fetchFile ??

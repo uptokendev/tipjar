@@ -3,6 +3,7 @@
  *
  *   GET  /api/health
  *   GET  /api/jars/:slug              public jar
+ *   GET  /api/jars?token=<chain>:<address>     jars whose Buy & burn token is this one
  *   GET  /api/slugs/:slug             is this name free?
  *   POST /api/challenges              message to sign for one wallet, one action, one jar
  *   POST /api/jars                    create a jar: every wallet on it must be proven
@@ -20,6 +21,9 @@
  *
  * Money never passes through here. The worst a bug could do is point a jar at the
  * wrong wallet, so every rule below is about who may set a receiving address.
+ *
+ * A jar that names a Buy & burn token takes plain beers only once its owner is verified for
+ * that token; until then it is Buy & burn only.
  */
 
 import { randomBytes } from "node:crypto";
@@ -73,8 +77,10 @@ import {
   markChallengesUsed,
   rowToJar,
   rowToPublicJar,
+  jarsByBurnToken,
   updateJar,
   type ChallengeRow,
+  type JarRow,
 } from "./store.js";
 import { TipBusyError, type TipService, type TipState } from "./tips.js";
 import type { TokenInfoService } from "./tokens.js";
@@ -112,6 +118,8 @@ interface VerifiedProof {
   method: "eoa" | "erc1271" | "ed25519";
   verifiedChains: EvmChainKey[];
 }
+
+export const UNPROVEN_TIP_REASON = "This jar takes Buy & burn only until its owner is verified for its coin";
 
 const walletKey = (kind: ProofKind, address: string) => `${kind}:${address}`;
 
@@ -211,13 +219,33 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/health", (c) => c.json({ ok: true, network: config.network }));
 
+  /** A jar as the site and other services read it. Computed on every read, so a new proof shows by itself. */
+  async function publicJar(row: JarRow) {
+    const [verified, burnProof] = await Promise.all([verifications.publicFor(row), verifications.burnProof(row)]);
+    const jar = rowToJar(row);
+    // No networks: the jar switched plain tips off itself. With a token: only once proven.
+    const tipsAllowed = jarChains(jar).length > 0 && (!jar.burn || burnProof !== null);
+    return { ...rowToPublicJar(row), verified, burnProven: burnProof !== null, burnProof, tipsAllowed };
+  }
+
+  app.get("/api/jars", async (c) => {
+    limit(c, "read", 600, 60_000);
+    const value = c.req.query("token") ?? "";
+    const at = value.indexOf(":");
+    if (at < 0) throw new ApiError(400, "token must be <network>:<address>");
+    // Validated and normalised like a jar's Buy & burn token.
+    const burn = parseJarBurn({ chain: value.slice(0, at), token: value.slice(at + 1) })!;
+    const rows = await jarsByBurnToken(db, burn.chain, burn.token);
+    c.header("cache-control", "public, max-age=0, s-maxage=30");
+    return c.json({ jars: await Promise.all(rows.map(publicJar)) });
+  });
+
   app.get("/api/jars/:slug", async (c) => {
     limit(c, "read", 600, 60_000);
     const row = await getJar(db, c.req.param("slug").toLowerCase());
     if (!row) throw new ApiError(404, "There is no jar with that name");
     c.header("cache-control", "public, max-age=0, s-maxage=30"); // browsers always ask again: a change shows at once
-    const [verified, burnProven] = await Promise.all([verifications.publicFor(row), verifications.burnProven(row)]);
-    return c.json({ ...rowToPublicJar(row), verified, burnProven });
+    return c.json(await publicJar(row));
   });
 
   app.get("/api/tokens/:chain/:address", async (c) => {
@@ -405,7 +433,7 @@ export function createApp(deps: AppDeps) {
         throw e;
       });
     verifications.checkLater(row); // the project may have put the file up already
-    return c.json({ ...rowToPublicJar(row), verified: [], burnProven: false }, 201);
+    return c.json(await publicJar(row), 201);
   });
 
   app.put("/api/jars/:slug", async (c) => {
@@ -476,8 +504,7 @@ export function createApp(deps: AppDeps) {
     });
     // New wallets or links lose the badge until the files are read again: do that now.
     verifications.checkLater(row);
-    const [verified, burnProven] = await Promise.all([verifications.publicFor(row), verifications.burnProven(row)]);
-    return c.json({ ...rowToPublicJar(row), verified, burnProven });
+    return c.json(await publicJar(row));
   });
 
   app.post("/api/tips", async (c) => {
@@ -500,7 +527,9 @@ export function createApp(deps: AppDeps) {
     const name = cleanTipText(body.name, "name");
     const message = cleanTipText(body.message, "message");
     const recipient = kind === "burn" ? jar.burn!.token : jarRecipient(jar, chain as ChainKey)!;
-    const tip = await tips.claim({ jarId: row.id, chain: chain as ChainKey, hash, recipient, kind, name, message });
+    // A jar with a coin takes beers only once its owner is verified for it. Burns are not affected.
+    const refuse = kind === "tip" && jar.burn && !(await verifications.burnProof(row)) ? UNPROVEN_TIP_REASON : undefined;
+    const tip = await tips.claim({ jarId: row.id, chain: chain as ChainKey, hash, recipient, kind, name, message, refuse });
     return c.json({ status: tip.status, ...(tip.reason ? { reason: tip.reason } : {}), tip: tips.toPublic(tip) });
   });
 

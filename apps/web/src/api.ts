@@ -21,8 +21,12 @@ export interface PublicJar extends Jar {
   updatedAt: string;
   walletsChangedAt: string | null;
   verified: PublicVerification[];
-  /** The Buy & burn token is listed in a tipjar.json that verifies this jar. */
+  /** The Buy & burn token is proven to be this jar's: see burnProof. */
   burnProven: boolean;
+  /** "file": listed in a tipjar.json that verifies this jar. "registry": the launchpad confirms the owner. */
+  burnProof: "file" | "registry" | null;
+  /** Plain beers to the jar's wallets. False: switched off, or its coin's owner is not verified yet. */
+  tipsAllowed: boolean;
 }
 
 export interface Proof {

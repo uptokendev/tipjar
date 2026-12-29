@@ -340,10 +340,26 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
      * the tip is still open (pending, or within the grace after its block), both texts
      * are dropped: a copycat can at worst blank a message, never put words on someone
      * else's tip. A claim that expired unseen is reopened.
+     *
+     * `refuse`: the jar does not take this tip now. A new claim is stored as rejected with
+     * that reason and never read from chain; a later claim can reopen it. A claim already
+     * pending or confirmed is left as it is.
      */
-    async claim(args: { jarId: string; chain: ChainKey; hash: string; recipient: string; kind?: "tip" | "burn"; name?: string; message?: string }): Promise<TipRow> {
+    async claim(args: { jarId: string; chain: ChainKey; hash: string; recipient: string; kind?: "tip" | "burn"; name?: string; message?: string; refuse?: string }): Promise<TipRow> {
       const t = now();
       let row = await find(db, args.jarId, args.chain, args.hash);
+      if (!row && args.refuse) {
+        const { rows: counts } = await db.query<{ refused: string }>("select count(*) as refused from tips where jar_id = $1 and status = 'rejected' and reason = $2", [args.jarId, args.refuse]);
+        if (Number(counts[0]!.refused) >= MAX_PENDING_PER_JAR) throw new TipBusyError("Too many tips were refused on this jar. Try again later.");
+        const inserted = await db.query<TipRow>(
+          `insert into tips (jar_id, chain, tx_hash, status, reason, retryable, to_address, name, message, received_at, pending_since, checked_at, kind)
+           values ($1, $2, $3, 'rejected', $4, true, $5, $6, $7, $8, $8, $8, $9)
+           on conflict (jar_id, chain, tx_hash) do nothing returning *`,
+          [args.jarId, args.chain, args.hash, args.refuse, args.recipient, args.name ?? null, args.message ?? null, t, args.kind ?? "tip"],
+        );
+        if (inserted.rows[0]) return inserted.rows[0];
+        row = (await find(db, args.jarId, args.chain, args.hash))!;
+      }
       if (!row) {
         const { rows: counts } = await db.query<{ total: string; jar: string }>(
           "select count(*) as total, count(*) filter (where jar_id = $1) as jar from tips where status = 'pending'",
@@ -363,6 +379,10 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
       }
 
       if (row.status === "rejected" && row.retryable) {
+        if (args.refuse) {
+          const { rows } = await db.query<TipRow>("update tips set reason = $2 where id = $1 and status = 'rejected' returning *", [row.id, args.refuse]);
+          return rows[0] ?? (await reload(row));
+        }
         const { rows } = await db.query<TipRow>(
           "update tips set status = 'pending', retryable = false, reason = null, check_count = 0, checked_at = null, pending_since = $2, next_check_at = $2 where id = $1 and status = 'rejected' returning *",
           [row.id, t],

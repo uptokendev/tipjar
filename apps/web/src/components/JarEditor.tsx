@@ -209,7 +209,16 @@ export function JarEditor(props: Props) {
         <div className="card done narrow">
           <Beer size={96} />
           <h1>Your jar is live</h1>
-          <p>Share the link, or put the badge in your README and the button on your site. Anyone can buy {created.name} a beer from $1.</p>
+          <p>
+            Share the link, or put the badge in your README and the button on your site.{" "}
+            {!created.burn
+              ? `Anyone can buy ${created.name} a beer from $1.`
+              : created.tipsAllowed
+                ? `Anyone can buy ${created.name} a beer from $1, or buy your token and burn it.`
+                : created.burn.tipsOff
+                  ? "Anyone can buy your token and burn it."
+                  : "Anyone can buy your token and burn it. Plain beers open once the owner is verified."}
+          </p>
           <a className="button primary" href={`/${created.slug}`}>
             Open the jar
           </a>
@@ -429,8 +438,9 @@ export function JarEditor(props: Props) {
               <input type="checkbox" checked={tipsOff} onChange={(e) => setTipsOff(e.target.checked)} /> Only Buy & burn: switch plain beers off
             </label>
             <div className="hint">
-              People see "This project has not proven it owns this token" unless your tipjar.json lists it. The Verify card below gives
-              the file with the token in it.
+              Plain beers stay closed until the owner is verified for this token: your tipjar.json lists it, or the coin's launchpad
+              confirms the owner. Until then people can only buy and burn it, and see "This project has not proven it owns this
+              token". The Verify card gives the file with the token in it.
             </div>
           </>
         )}

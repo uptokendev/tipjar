@@ -20,7 +20,7 @@ describe("Solana proofs", () => {
 
 describe("config", () => {
   it("on mainnet, refuses to start without our own RPCs for contract-wallet and tip checks", () => {
-    const base = { NETWORK: "mainnet", WEB_ORIGINS: "https://tip.memewar.zone" };
+    const base = { NETWORK: "mainnet", WEB_ORIGINS: "https://beer.memewar.zone" };
     const evm = { RPC_ETHEREUM: "https://a", RPC_BASE: "https://b", RPC_ARBITRUM: "https://c", RPC_BNB: "https://d", RPC_ROBINHOOD: "https://e" };
     expect(() => loadConfig(base)).toThrow(/RPC_ETHEREUM, RPC_BASE, RPC_ARBITRUM, RPC_BNB, RPC_ROBINHOOD, RPC_SOLANA/);
     expect(() => loadConfig({ ...base, ...evm })).toThrow(/: RPC_SOLANA$/);

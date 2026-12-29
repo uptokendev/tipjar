@@ -165,7 +165,11 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
         claimed.current = { chain, tx, name: nameCheck.text, message: messageCheck.text };
         setRecord({ status: "unknown" });
         claimTip({ slug: jar.slug, chain, tx, name: nameCheck.text, message: messageCheck.text })
-          .then((r) => setRecord({ status: r.status, reason: r.reason }))
+          .then((r) => {
+            setRecord({ status: r.status, reason: r.reason });
+            // Confirmed at once: the follow-up polling never runs, so refresh the totals and list here.
+            if (r.status === "confirmed") void queryClient.invalidateQueries({ queryKey: ["tips", jar.slug] });
+          })
           .catch(() => {});
       };
       const tx =

@@ -181,8 +181,9 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--in
 .note strong { color: var(--ink); }
 .qr { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; }
 .qr img { border: 2px solid var(--line); border-radius: 16px; max-width: 100%; height: auto; }
-.style-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; }
-.style-tile .widget { padding: 0.45rem 0.7rem; font-size: 0.8125rem; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.style-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; }
+.style-tile .widget { padding: 0.45rem 0.7rem; font-size: 0.8125rem; max-width: 100%; }
+.style-tile .widget-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .style-tile { border: 2.5px solid var(--line); border-radius: 20px; background: var(--card); padding: 0.75rem; display: flex; flex-direction: column; gap: 0.75rem; align-items: flex-start; min-width: 0; }
 .style-tile.on { border-color: var(--ink); background: var(--amber-light); }
 .style-tile > span:last-child { font-size: 0.875rem; font-weight: 600; color: var(--muted); }

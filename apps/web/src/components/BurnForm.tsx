@@ -163,7 +163,11 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
         claimed.current = { tx, name: text.name, message: text.message };
         setRecord({ status: "unknown" });
         claimTip({ slug, chain, tx, kind: "burn", name: text.name, message: text.message })
-          .then((r) => setRecord({ status: r.status, reason: r.reason }))
+          .then((r) => {
+            setRecord({ status: r.status, reason: r.reason });
+            // Confirmed at once: the follow-up polling never runs, so refresh the totals and list here.
+            if (r.status === "confirmed") void queryClient.invalidateQueries({ queryKey: ["tips", slug] });
+          })
           .catch(() => {});
       };
       // Use the shown price if it is fresh and for this amount; else build it again.

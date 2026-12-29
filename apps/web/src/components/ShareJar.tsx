@@ -102,7 +102,7 @@ function WebsiteButton({ jar }: { jar: Jar }) {
   const preview = (s: Style) => (
     <span className={`widget${s === "dark" ? " dark" : ""}`}>
       <Beer size={22} />
-      {shown}
+      <span className="widget-label">{shown}</span>
     </span>
   );
 

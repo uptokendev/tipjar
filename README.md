@@ -251,13 +251,21 @@ with `chain` one of `solana`, `ethereum`, `base`, `arbitrum`, `bnb`, `robinhood`
 { "owners": [{ "address": "…", "source": "launch" }] }
 ```
 
-where `source` is `launch` or `claim`. The wallet counts when an address is the jar's own
-wallet on that chain (Solana: exactly; EVM: ignoring case, and only if the jar lists the
-token's chain). The server waits 5 seconds, reads at most 64 KB, follows no redirects and needs
-`https` on mainnet. An answer is kept for 5 minutes. A failed or malformed one is asked again
-after 30 seconds, and the last good answer stands in for up to an hour. A tip claimed while the
-registry cannot be asked stays pending and is checked again; only a good answer without the
-jar's wallet rejects it.
+where `source` is `launch` or `claim`. A token the registry does not know, and a chain it does
+not serve, must get `200 {"owners":[]}`. Any other status (a 404 too) counts as a failure, not
+as "no owner", so a wrong `OWNER_REGISTRY_URL` cannot close every coin jar. An entry that is not
+an address on the token's chain, or has another `source`, is left out.
+
+The wallet counts when an address is the jar's own wallet on that chain (Solana: exactly; EVM:
+ignoring case, and only if the jar lists the token's chain). The server waits 5 seconds, reads
+at most 64 KB, follows no redirects and needs `https` on mainnet. An answer is kept for 5
+minutes. A failed one is asked again after 30 seconds, and the last good answer (also kept in
+the database, so a restart does not lose it) stands in for up to an hour. A plain tip claimed
+while the registry cannot be asked stays pending: the chain is read as for any tip (a
+transaction the chain does not show ends after an hour), and once the chain shows it the
+registry is asked again. Only a good answer without the jar's wallet rejects it. A plain tip
+claimed on a jar that does not take beers yet is refused and not stored; it can be sent again
+once the owner is confirmed.
 
 ### For other services
 

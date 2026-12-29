@@ -90,10 +90,10 @@ import {
   type ChallengeRow,
   type JarRow,
 } from "./store.js";
-import { TipBusyError, type TipGate, type TipService, type TipState } from "./tips.js";
+import { TipBusyError, UNPROVEN_TIP_REASON, type TipGate, type TipService, type TipState } from "./tips.js";
 import type { TokenInfoService } from "./tokens.js";
 import type { OwnerAnswer } from "./owners.js";
-import type { VerificationService } from "./verifications.js";
+import type { VerificationRow, VerificationService } from "./verifications.js";
 
 export class ApiError extends Error {
   constructor(public status: 400 | 403 | 404 | 409 | 415 | 429 | 503, message: string) {
@@ -229,8 +229,9 @@ export function createApp(deps: AppDeps) {
   app.get("/api/health", (c) => c.json({ ok: true, network: config.network }));
 
   /** A jar as the site and other services read it. Computed on every read, so a new proof shows by itself. */
-  async function publicJar(row: JarRow, answer?: OwnerAnswer) {
-    const [verified, burnProof, owned] = await Promise.all([verifications.publicFor(row), verifications.burnProof(row, answer), verifications.ownership(row, answer)]);
+  async function publicJar(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[]) {
+    rows ??= (await verifications.rowsForJars([row.id])).get(String(row.id))!;
+    const [verified, burnProof, owned] = await Promise.all([verifications.publicFor(row, rows), verifications.burnProof(row, answer, rows), verifications.ownership(row, answer)]);
     // No networks: the jar switched plain tips off itself. With a coin: only for its owner,
     // as the registry knows it. A tipjar.json on the jar's own site does not prove that.
     const tipsAllowed = jarChains(rowToJar(row)).length > 0 && owned === "yes";
@@ -251,8 +252,10 @@ export function createApp(deps: AppDeps) {
       answer = await verifications.owners(coin.chain, coin.token);
       if (answer.owners.length) rows = await jarsByCoin(db, coin.chain, coin.token, answer.owners.map((o) => o.address));
     }
+    // The verification rows of all listed jars in one query.
+    const checks = await verifications.rowsForJars(rows.map((r) => r.id));
     c.header("cache-control", "public, max-age=0, s-maxage=30");
-    return c.json({ jars: await Promise.all(rows.map((r) => publicJar(r, answer))) });
+    return c.json({ jars: await Promise.all(rows.map((r) => publicJar(r, answer, checks.get(String(r.id))))) });
   });
 
   app.get("/api/jars/:slug", async (c) => {
@@ -578,6 +581,8 @@ export function createApp(deps: AppDeps) {
     // A jar with a coin takes beers only once its owner is verified for it. Burns are not affected.
     const gate: TipGate = kind === "tip" && jarCoin(jar) ? await verifications.tipGate(row.id) : "yes";
     const tip = await tips.claim({ jarId: row.id, chain: chain as ChainKey, hash, recipient, kind, name, message, gate });
+    // Refused and not stored: it can be sent again once the jar takes beers.
+    if (!tip) return c.json({ status: "rejected", reason: UNPROVEN_TIP_REASON });
     return c.json({ status: tip.status, ...(tip.reason ? { reason: tip.reason } : {}), tip: tips.toPublic(tip) });
   });
 

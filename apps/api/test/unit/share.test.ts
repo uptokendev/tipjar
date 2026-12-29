@@ -106,6 +106,19 @@ describe("link preview tags", () => {
     expect(version(after)).not.toBe(version(before));
   });
 
+  it("a coin jar whose owner is not confirmed is not described as taking beers", async () => {
+    const token = "0x532f27101965dd16442E59d40670FaF5eBB142E4";
+    await makeJar({ description: undefined, burn: { chain: "base", token } });
+    await makeJar({ description: undefined, burn: { chain: "base", token } }, "coin-only");
+    await s.db.query("update jars set coin = burn, burn = null where slug = 'coin-only'");
+    const burnPage = await s.share.page("/my-project", INDEX);
+    expect(burnPage).toContain('content="Buy &amp; burn My Project');
+    expect(burnPage).toContain("token on Base");
+    expect(burnPage).not.toContain("a beer from $1");
+    const coinPage = await s.share.page("/coin-only", INDEX);
+    expect(coinPage).toContain("Beers for My Project open once the owner of its coin is confirmed");
+  });
+
   it("keeps the generic tags for unknown and reserved names, and touches nothing without markers", async () => {
     await makeJar();
     const app = await web();

@@ -16,7 +16,8 @@ export interface Db extends Queryable {
 }
 
 export function pgDb(connectionString: string): Db {
-  const pool = new pg.Pool({ connectionString, max: 10 });
+  // Fail fast when the database cannot be reached, instead of waiting forever at start.
+  const pool = new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: 10_000 });
   const wrap = (c: pg.Pool | pg.PoolClient): Queryable => ({
     query: async (sql, params) => ({ rows: (await c.query(sql, params as unknown[])).rows }),
     exec: async (sql) => {

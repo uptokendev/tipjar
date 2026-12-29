@@ -106,7 +106,8 @@ export type TipStatus = "pending" | "confirmed" | "rejected";
 
 /** Records a tip: posted right after the wallet returns the transaction id, then again to follow it. */
 export const claimTip = (args: { slug: string; chain: ChainKey; tx: string; kind?: "tip" | "burn"; name?: string; message?: string }) =>
-  request<{ status: TipStatus; reason?: string; tip: PublicTip }>("POST", "/api/tips", args);
+  // No `tip` when a coin jar refused the claim without storing it.
+  request<{ status: TipStatus; reason?: string; tip?: PublicTip }>("POST", "/api/tips", args);
 
 export interface TipPage {
   total: { usdCents: number; count: number };

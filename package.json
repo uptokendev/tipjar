@@ -9,6 +9,7 @@
   "scripts": {
     "test": "npm run test -w @tipjar/core && npm run test -w @tipjar/api",
     "test:local": "npm run test:local -w @tipjar/core && npm run test:local -w @tipjar/api",
+    "test:fork": "npm run test:fork -w @tipjar/core",
     "verify:assets": "npm run verify:assets -w @tipjar/core",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "dev": "npm run dev -w @tipjar/web",

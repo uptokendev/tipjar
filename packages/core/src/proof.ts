@@ -12,7 +12,7 @@
 
 import { createSiweMessage } from "viem/siwe";
 import { EVM_CHAIN_KEYS, networkInfo, type Network } from "./chains.js";
-import type { Jar } from "./jar.js";
+import type { Jar, JarBurn } from "./jar.js";
 
 export type ProofKind = "evm" | "solana";
 export type ProofAction = "create" | "edit" | "hide" | "show" | "remove";
@@ -35,6 +35,8 @@ export interface ProofChallenge {
   network: Network;
   /** create/edit: the receiving wallets the jar will have after this action. Named in the message. */
   wallets?: Jar["wallets"];
+  /** create/edit: the Buy & burn token the jar will have after this action, if any. Named in the message. */
+  burn?: JarBurn;
   /** hide/show/remove: the tip whose message is hidden, shown again, or that is taken off the jar. */
   tipId?: string;
   issuedAt: Date;
@@ -46,9 +48,17 @@ export interface ProofChallenge {
  * jar whose wallets give exactly this string, so a signature cannot be reused to set
  * other wallets than the ones the signer saw.
  */
-export function walletsIntent(wallets: Jar["wallets"]): string {
+export function walletsIntent(wallets: Jar["wallets"], burn?: JarBurn): string {
   const evm = wallets.evm ? { address: wallets.evm.address, chains: EVM_CHAIN_KEYS.filter((k) => wallets.evm!.chains.includes(k)) } : null;
-  return JSON.stringify({ evm, solana: wallets.solana?.address ?? null });
+  // The Buy & burn token is signed like the wallets: tippers' money buys it.
+  const b = burn ? { burn: { chain: burn.chain, token: burn.token, tipsOff: !!burn.tipsOff } } : {};
+  return JSON.stringify({ evm, solana: wallets.solana?.address ?? null, ...b });
+}
+
+/** "Buy & burn: token 0x… on Base (plain tips off)" for the signed message. */
+export function describeBurn(burn: JarBurn | undefined, network: Network): string {
+  if (!burn) return "No Buy & burn.";
+  return `Buy & burn: token ${burn.token} on ${networkInfo(burn.chain, network).name}${burn.tipsOff ? ", plain tips switched off" : ""}.`;
 }
 
 /** "EVM 0x... on Base, Ethereum; Solana 9x..." for the signed message. */
@@ -66,16 +76,16 @@ export function describeWallets(wallets: Jar["wallets"], network: Network): stri
  * What a signature commits to besides the jar: the wallet set for create/edit, the tip
  * for hide/show. The server stores it with the challenge and refuses any mismatch.
  */
-export function proofIntent(action: ProofAction, subject: { wallets?: Jar["wallets"]; tipId?: string }): string {
+export function proofIntent(action: ProofAction, subject: { wallets?: Jar["wallets"]; burn?: JarBurn; tipId?: string }): string {
   if (action === "create" || action === "edit") {
     if (!subject.wallets) throw new Error("wallets are required to create or change a jar");
-    return walletsIntent(subject.wallets);
+    return walletsIntent(subject.wallets, subject.burn);
   }
   if (!subject.tipId || !/^[0-9]{1,18}$/.test(subject.tipId)) throw new Error("tipId is required to hide, show or remove a tip");
   return `${action}:${subject.tipId}`;
 }
 
-export function proofStatement(action: ProofAction, slug: string, subject: { wallets?: Jar["wallets"]; tipId?: string }, network: Network): string {
+export function proofStatement(action: ProofAction, slug: string, subject: { wallets?: Jar["wallets"]; burn?: JarBurn; tipId?: string }, network: Network): string {
   const free = "This is free and sends no transaction.";
   if (action === "hide" || action === "show" || action === "remove") {
     proofIntent(action, subject);
@@ -85,12 +95,13 @@ export function proofStatement(action: ProofAction, slug: string, subject: { wal
   }
   const verb = action === "create" ? "create" : "change";
   if (!subject.wallets) throw new Error("wallets are required to create or change a jar");
-  return `Prove you own this wallet to ${verb} the tip jar "${slug}". Tips will go to: ${describeWallets(subject.wallets, network)}. ${free}`;
+  const burn = subject.burn ? ` ${describeBurn(subject.burn, network)}` : "";
+  return `Prove you own this wallet to ${verb} the tip jar "${slug}". Tips will go to: ${describeWallets(subject.wallets, network)}.${burn} ${free}`;
 }
 
 export function buildProofMessage(c: ProofChallenge): string {
   const url = new URL(c.origin);
-  const statement = proofStatement(c.action, c.slug, { wallets: c.wallets, tipId: c.tipId }, c.network);
+  const statement = proofStatement(c.action, c.slug, { wallets: c.wallets, burn: c.burn, tipId: c.tipId }, c.network);
   if (c.kind === "evm") {
     if (!c.evmChainId) throw new Error("evmChainId is required for an EVM proof");
     return createSiweMessage({

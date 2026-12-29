@@ -16,6 +16,7 @@ export interface JarRow {
   wallets_changed_at: Date | null;
   version: number;
   verify_checked_at?: Date | null;
+  burn: Jar["burn"] | null;
 }
 
 export interface ChallengeRow {
@@ -50,6 +51,7 @@ export function rowToJar(r: JarRow): Jar {
       ...(r.evm_address ? { evm: { address: r.evm_address, chains: r.evm_chains } } : {}),
       ...(r.solana_address ? { solana: { address: r.solana_address } } : {}),
     },
+    ...(r.burn ? { burn: r.burn } : {}),
   };
 }
 
@@ -75,12 +77,13 @@ const jarColumns = (jar: Jar) => [
   jar.wallets.evm?.address ?? null,
   jar.wallets.evm?.chains ?? [],
   jar.wallets.solana?.address ?? null,
+  jar.burn ? JSON.stringify(jar.burn) : null,
 ];
 
 export async function insertJar(q: Queryable, jar: Jar, now: Date): Promise<JarRow> {
   const { rows } = await q.query<JarRow>(
-    `insert into jars (slug, name, description, logo_url, links, evm_address, evm_chains, solana_address, created_at, updated_at)
-     values ($1, $2, $3, $4, $5::jsonb, $6, $7::text[], $8, $9, $9) returning *`,
+    `insert into jars (slug, name, description, logo_url, links, evm_address, evm_chains, solana_address, burn, created_at, updated_at)
+     values ($1, $2, $3, $4, $5::jsonb, $6, $7::text[], $8, $9::jsonb, $10, $10) returning *`,
     [jar.slug, ...jarColumns(jar), now],
   );
   return rows[0]!;
@@ -90,8 +93,8 @@ export async function insertJar(q: Queryable, jar: Jar, now: Date): Promise<JarR
 export async function updateJar(q: Queryable, id: string, version: number, jar: Jar, now: Date, walletsChanged: boolean): Promise<JarRow | null> {
   const { rows } = await q.query<JarRow>(
     `update jars set name = $3, description = $4, logo_url = $5, links = $6::jsonb, evm_address = $7,
-       evm_chains = $8::text[], solana_address = $9, updated_at = $10,
-       wallets_changed_at = case when $11 then $10 else wallets_changed_at end,
+       evm_chains = $8::text[], solana_address = $9, burn = $10::jsonb, updated_at = $11,
+       wallets_changed_at = case when $12 then $11 else wallets_changed_at end,
        version = version + 1
      where id = $1 and version = $2 returning *`,
     [id, version, ...jarColumns(jar), now, walletsChanged],

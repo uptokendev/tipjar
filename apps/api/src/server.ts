@@ -6,6 +6,7 @@ import { rpcEvmVerifier } from "./proofs.js";
 import { chainlinkPrices, createTipService, rpcTipChecker } from "./tips.js";
 import { safeFetch } from "./safefetch.js";
 import { createVerificationService } from "./verifications.js";
+import { createBurnValue, createTokenInfo } from "./tokens.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is not set");
@@ -15,15 +16,21 @@ const db = pgDb(databaseUrl);
 const applied = await migrate(db);
 if (applied.length) console.log(`migrations applied: ${applied.join(", ")}`);
 
+const tokens = createTokenInfo({ network: config.network, overrides: config.rpcOverrides });
 const tips = createTipService({
   db,
+  burnValue: createBurnValue({ network: config.network }),
+  tokenMeta: async (chain, token) => {
+    const t = await tokens.info(chain, token);
+    return { decimals: t.decimals, symbol: t.symbol };
+  },
   checker: rpcTipChecker(config.network, config.rpcOverrides),
   prices: chainlinkPrices(config.priceRpc),
   network: config.network,
   now: () => new Date(),
 });
 const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date() });
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications });
+const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens });
 // Claims whose tab was closed before the chain confirmed them.
 let rechecking = false;
 const recheck = setInterval(() => {

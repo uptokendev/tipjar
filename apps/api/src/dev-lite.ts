@@ -14,12 +14,19 @@ import { chainlinkPrices, createTipService, rpcTipChecker } from "./tips.js";
 import { readFileSync } from "node:fs";
 import { safeFetch, type FetchedFile } from "./safefetch.js";
 import { createVerificationService } from "./verifications.js";
+import { createBurnValue, createTokenInfo } from "./tokens.js";
 
 const config = loadConfig();
 const db = openPglite(process.env.PGLITE_DIR || undefined);
 await migrate(db);
+const tokens = createTokenInfo({ network: config.network, overrides: config.rpcOverrides });
 const tips = createTipService({
   db,
+  burnValue: createBurnValue({ network: config.network }),
+  tokenMeta: async (chain, token) => {
+    const t = await tokens.info(chain, token);
+    return { decimals: t.decimals, symbol: t.symbol };
+  },
   checker: rpcTipChecker(config.network, config.rpcOverrides),
   prices: chainlinkPrices(config.priceRpc),
   network: config.network,
@@ -35,7 +42,7 @@ const fetchFile = devFilesPath
     }
   : (url: string) => safeFetch(url);
 const verifications = createVerificationService({ db, fetchFile, now: () => new Date() });
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications });
+const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens });
 // Claims whose tab was closed before the chain confirmed them.
 let rechecking = false;
 const recheck = setInterval(() => {

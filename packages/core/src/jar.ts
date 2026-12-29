@@ -5,6 +5,8 @@
  * signature per wallet) comes next and stores the same shape.
  */
 
+import { getAddress, isAddress } from "viem";
+import { TOKENS } from "./assets.js";
 import { CHAINS, EVM_CHAIN_KEYS, isChainKey, type ChainKey, type EvmChainKey } from "./chains.js";
 import { normalizeEvmAddress } from "./evm.js";
 import { parseSolanaAddress } from "./solana.js";
@@ -21,6 +23,55 @@ export interface Jar {
     evm?: { address: string; chains: EvmChainKey[] };
     solana?: { address: string };
   };
+  /**
+   * Buy & burn: a tip can buy this token on its chain and burn it. `tipsOff`: the jar
+   * offers only Buy & burn, no plain tips to its wallets.
+   */
+  burn?: JarBurn;
+}
+
+export interface JarBurn {
+  chain: ChainKey;
+  /** EVM: checksummed contract address. Solana: the mint, base58. */
+  token: string;
+  tipsOff?: boolean;
+}
+
+/** Native coins and their wrapped forms, which there is no sense in burning. */
+const NOT_BURNABLE = new Set(
+  [
+    "So11111111111111111111111111111111111111112", // wrapped SOL
+    "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", // WETH (Ethereum)
+    "0x4200000000000000000000000000000000000006", // WETH (Base)
+    "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", // WETH (Arbitrum)
+    "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c", // WBNB
+    "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE", // the aggregators' "native coin" marker
+  ].map((a) => a.toLowerCase()),
+);
+
+/** Validates a Buy & burn setting. The token must not be a coin tips are paid in. */
+export function parseJarBurn(input: unknown): JarBurn | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== "object") throw new JarError("Buy & burn must be an object");
+  const raw = input as Record<string, unknown>;
+  const chain = raw.chain;
+  if (!isChainKey(chain)) throw new JarError("Pick the network of the token to burn");
+  const given = typeof raw.token === "string" ? raw.token.trim() : "";
+  let token: string;
+  if (CHAINS[chain].kind === "evm") {
+    if (!isAddress(given, { strict: false })) throw new JarError("That is not a token contract address");
+    const body = given.slice(2);
+    if (body !== body.toLowerCase() && body !== body.toUpperCase() && !isAddress(given, { strict: true })) {
+      throw new JarError("That token address has a typo (its checksum does not match)");
+    }
+    token = getAddress(given);
+  } else {
+    token = parseSolanaAddress(given).toBase58();
+  }
+  const stable = [...TOKENS[chain].mainnet, ...TOKENS[chain].testnet].some((t) => t.address.toLowerCase() === token.toLowerCase());
+  if (stable || NOT_BURNABLE.has(token.toLowerCase())) throw new JarError("Pick the project's own token, not a stablecoin or the network's coin");
+  if (raw.tipsOff !== undefined && typeof raw.tipsOff !== "boolean") throw new JarError("tipsOff must be true or false");
+  return { chain, token, ...(raw.tipsOff ? { tipsOff: true } : {}) };
 }
 
 export class JarError extends Error {}
@@ -77,6 +128,7 @@ export function parseJar(input: unknown): Jar {
     wallets.solana = { address: parseSolanaAddress(String(sol.address ?? "")).toBase58() };
   }
   if (!wallets.evm && !wallets.solana) throw new JarError("Add at least one wallet");
+  const burn = parseJarBurn(raw.burn);
 
   return {
     slug,
@@ -89,11 +141,13 @@ export function parseJar(input: unknown): Jar {
       github: cleanUrl(links.github, "GitHub link"),
     },
     wallets,
+    ...(burn ? { burn } : {}),
   };
 }
 
-/** The chains this jar accepts tips on, Solana first. */
+/** The chains this jar accepts plain tips on, Solana first (none when tips are switched off). */
 export function jarChains(jar: Jar): ChainKey[] {
+  if (jar.burn?.tipsOff) return [];
   const out: ChainKey[] = [];
   if (jar.wallets.solana) out.push("solana");
   if (jar.wallets.evm) out.push(...EVM_CHAIN_KEYS.filter((k) => jar.wallets.evm!.chains.includes(k)));

@@ -49,12 +49,12 @@ describe("the tipjar.json file", () => {
   it("is generated for the jar and matches it", () => {
     const text = jarFileFor(jar);
     expect(JSON.parse(text)).toEqual({ jars: [{ slug: "acme", evm: EVM, solana: SOL }] });
-    expect(matchJarFile(text, jar)).toEqual({ ok: true });
+    expect(matchJarFile(text, jar)).toEqual({ ok: true, tokens: [] });
   });
 
   it("matches any case of the EVM address, a BOM, and other jars in the same file", () => {
     const text = "\uFEFF" + JSON.stringify({ jars: [{ slug: "other", evm: EVM }, { slug: "acme", evm: EVM.toUpperCase().replace("0X", "0x"), solana: SOL }] });
-    expect(matchJarFile(text, jar)).toEqual({ ok: true });
+    expect(matchJarFile(text, jar)).toEqual({ ok: true, tokens: [] });
   });
 
   it("needs the slug and every wallet of the jar", () => {
@@ -77,7 +77,7 @@ describe("the tipjar.json file", () => {
 
   it("does not ask for wallets the jar does not have", () => {
     const evmOnly = { slug: "acme", wallets: { evm: { address: EVM, chains: ["base" as const] } } };
-    expect(matchJarFile(JSON.stringify({ jars: [{ slug: "acme", evm: EVM }] }), evmOnly)).toEqual({ ok: true });
+    expect(matchJarFile(JSON.stringify({ jars: [{ slug: "acme", evm: EVM }] }), evmOnly)).toEqual({ ok: true, tokens: [] });
     expect(jarAddressKey(evmOnly)).toBe(`evm:${EVM}`);
     expect(jarAddressKey(jar)).toBe(`evm:${EVM}|solana:${SOL}`);
   });

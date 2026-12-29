@@ -17,6 +17,11 @@
 import {
   assetsFor,
   CHAINS,
+  checkEvmBurn,
+  checkSolanaBurn,
+  nativeAsset,
+  WSOL_MINT,
+  type BurnCheck,
   checkEvmTip,
   checkSolanaTip,
   explorerTxUrl,
@@ -57,6 +62,8 @@ export class TipBusyError extends Error {}
 
 export interface TipChecker {
   check(chain: ChainKey, hash: string, recipient: string): Promise<TipCheck>;
+  /** Buy & burn: did this transaction buy `token` with one of our coins and burn it, tagged for the jar `slug`? */
+  checkBurn(chain: ChainKey, hash: string, token: string, slug: string): Promise<BurnCheck>;
 }
 
 export interface PriceSource {
@@ -81,6 +88,24 @@ export function rpcTipChecker(network: Network, overrides: Partial<Record<ChainK
         evm.set(key, client);
       }
       return checkEvmTip({ client, chain: key, chainId: networkInfo(key, network).chainId!, hash, recipient, assets });
+    },
+    async checkBurn(chain, hash, token, slug) {
+      if (CHAINS[chain].kind === "solana") {
+        sol ??= new Connection(rpcUrl("solana", network, overrides), "confirmed");
+        // Buy & burn pays with SOL (wrapped by the swap), USDC or USDT.
+        const inputs = [
+          { mint: WSOL_MINT, asset: nativeAsset("solana") },
+          ...assetsFor("solana", network).filter((a): a is Extract<Asset, { kind: "spl" }> => a.kind === "spl").map((a) => ({ mint: a.address, asset: a as Asset })),
+        ];
+        return checkSolanaBurn({ connection: sol, signature: hash, mint: token, slug, inputs });
+      }
+      const key = chain as EvmChainKey;
+      let client = evm.get(key);
+      if (!client) {
+        client = createPublicClient({ transport: http(rpcUrl(key, network, overrides), { timeout: 15_000 }) }) as PublicClient;
+        evm.set(key, client);
+      }
+      return checkEvmBurn({ client, chain: key, chainId: networkInfo(key, network).chainId!, hash: hash as `0x${string}`, token, slug, native: nativeAsset(key) });
     },
   };
 }
@@ -126,6 +151,10 @@ export interface TipRow {
   received_at: Date;
   checked_at: Date | null;
   confirmed_at: Date | null;
+  kind: "tip" | "burn";
+  burned: string | null;
+  burn_decimals: number | null;
+  burn_symbol: string | null;
 }
 
 export interface PublicTip {
@@ -144,6 +173,9 @@ export interface PublicTip {
   hidden: boolean;
   removed: boolean;
   time: string;
+  kind: "tip" | "burn";
+  /** Buy & burn: the token and how many of its smallest units were burned. */
+  burn: { token: string; amount: string; decimals: number | null; symbol: string | null } | null;
 }
 
 export interface ClaimResult {
@@ -168,13 +200,33 @@ export function rowToPublicTip(r: TipRow, network: Network): PublicTip {
     hidden: r.hidden,
     removed: r.removed,
     time: new Date(r.block_time ?? r.received_at).toISOString(),
+    kind: r.kind,
+    burn: r.kind === "burn" && r.burned !== null ? { token: r.to_address, amount: String(r.burned), decimals: r.burn_decimals, symbol: r.burn_symbol } : null,
   };
 }
 
 export type TipState = "visible" | "hidden" | "removed";
 
-export function createTipService(deps: { db: Db; checker: TipChecker; prices: PriceSource; network: Network; now: () => Date }) {
+/**
+ * What `amount` of a Buy & burn token would sell for right now, in the chain's native coin
+ * (smallest units): 0 when it cannot be sold. Throws when the swap service cannot be asked.
+ */
+export type BurnValue = (chain: ChainKey, token: string, amount: bigint) => Promise<bigint>;
+
+/**
+ * A Buy & burn is listed at what was paid only if the burned tokens are worth at least this
+ * share of it. A real buy loses its pool fees and price impact twice (in and back out), a few
+ * percent at most under the 5% cap; a swap that sent the money elsewhere and burned dust is
+ * listed at what the dust is worth.
+ */
+export const BURN_WORTH_MIN_PERCENT = 70n;
+
+/** Decimals and symbol of a Buy & burn token, for the list. Best effort: null when unknown. */
+export type TokenMeta = (chain: ChainKey, token: string) => Promise<{ decimals: number | null; symbol: string | null }>;
+
+export function createTipService(deps: { db: Db; checker: TipChecker; prices: PriceSource; network: Network; now: () => Date; tokenMeta?: TokenMeta; burnValue: BurnValue }) {
   const { db, checker, prices, network, now } = deps;
+  const tokenMeta: TokenMeta = deps.tokenMeta ?? (async () => ({ decimals: null, symbol: null }));
   const age = (row: TipRow) => now().getTime() - new Date(row.pending_since).getTime();
   const reload = async (row: TipRow): Promise<TipRow> => (await db.query<TipRow>("select * from tips where id = $1", [row.id])).rows[0]!;
 
@@ -211,9 +263,15 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
     if (row.status !== "pending") return row;
     if (row.checked_at && now().getTime() - new Date(row.checked_at).getTime() < RECHECK_MIN_MS) return row;
 
-    let check: TipCheck;
+    let check: TipCheck | BurnCheck;
     try {
-      check = await checker.check(row.chain, row.tx_hash, row.to_address);
+      if (row.kind === "burn") {
+        const jar = (await db.query<{ slug: string }>("select slug from jars where id = $1", [row.jar_id])).rows[0];
+        if (!jar) return reject(row, "This jar no longer exists");
+        check = await checker.checkBurn(row.chain, row.tx_hash, row.to_address, jar.slug);
+      } else {
+        check = await checker.check(row.chain, row.tx_hash, row.to_address);
+      }
     } catch {
       return later(row, "Could not read the chain right now", false);
     }
@@ -230,22 +288,43 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
     } catch {
       return later(row, "No price right now", false);
     }
+    if ("burned" in check) {
+      // List a burn at what was paid only if the burned tokens are worth most of it.
+      let worth: bigint;
+      try {
+        worth = await usdCents(nativeAsset(row.chain), await deps.burnValue(row.chain, row.to_address, check.burned), row.chain);
+      } catch {
+        return later(row, "No price for the token right now", false);
+      }
+      if (worth * 100n < cents * BURN_WORTH_MIN_PERCENT) {
+        if (worth < NATIVE_MIN_CENTS) return reject(row, "The burned tokens are worth less than $1");
+        cents = worth;
+      }
+    }
     if (cents < (check.asset.usdPegged ? STABLE_MIN_CENTS : NATIVE_MIN_CENTS)) return reject(row, "Below the $1 minimum");
     if (cents > (check.asset.usdPegged ? MAX_RECORDED_CENTS : (MAX_RECORDED_CENTS * 105n) / 100n)) return reject(row, "Above the $10,000 limit for one tip");
 
     const keepText = receivedAt <= blockTime.getTime() + MESSAGE_GRACE_MS;
+    const burned = "burned" in check ? check.burned : null;
+    const meta = burned !== null ? await tokenMeta(row.chain, row.to_address).catch(() => ({ decimals: null, symbol: null })) : { decimals: null, symbol: null };
     try {
       const { rows } = await db.query<TipRow>(
         `update tips set status = 'confirmed', reason = null, from_address = $2, asset = $3, symbol = $4, decimals = $5,
            amount = $6, usd_cents = $7, block_time = $8, checked_at = $9, confirmed_at = $9, next_check_at = null,
-           name = case when $10 then name else null end, message = case when $10 then message else null end
+           name = case when $10 then name else null end, message = case when $10 then message else null end,
+           burned = $11, burn_decimals = $12, burn_symbol = $13
          where id = $1 and status = 'pending' returning *`,
-        [row.id, check.from, check.asset.id, check.asset.symbol, check.asset.decimals, check.amount.toString(), cents.toString(), blockTime, now(), keepText],
+        [row.id, check.from, check.asset.id, check.asset.symbol, check.asset.decimals, check.amount.toString(), cents.toString(), blockTime, now(), keepText, burned?.toString() ?? null, meta.decimals, meta.symbol],
       );
       return rows[0] ?? (await reload(row));
     } catch (e) {
-      if ((e as { code?: string })?.code === "23505") return reject(row, "This transaction is already recorded on a jar");
-      throw e;
+      const code = (e as { code?: string })?.code ?? "";
+      if (code === "23505") return reject(row, "This transaction is already recorded on a jar");
+      // A value the database cannot hold (class 22, e.g. a number out of range) will never fit: end the claim.
+      // Anything else (a dropped connection, a timeout) is tried again later.
+      console.error("tip record", row.id, e);
+      if (code.startsWith("22")) return reject(row, "This transaction could not be recorded");
+      return later(row, "Could not be saved right now", false);
     }
   }
 
@@ -262,7 +341,7 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
      * are dropped: a copycat can at worst blank a message, never put words on someone
      * else's tip. A claim that expired unseen is reopened.
      */
-    async claim(args: { jarId: string; chain: ChainKey; hash: string; recipient: string; name?: string; message?: string }): Promise<TipRow> {
+    async claim(args: { jarId: string; chain: ChainKey; hash: string; recipient: string; kind?: "tip" | "burn"; name?: string; message?: string }): Promise<TipRow> {
       const t = now();
       let row = await find(db, args.jarId, args.chain, args.hash);
       if (!row) {
@@ -274,10 +353,10 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
           throw new TipBusyError("Too many tips are waiting to be checked. Try again in a few minutes.");
         }
         const inserted = await db.query<TipRow>(
-          `insert into tips (jar_id, chain, tx_hash, status, to_address, name, message, received_at, pending_since, next_check_at)
-           values ($1, $2, $3, 'pending', $4, $5, $6, $7, $7, $7)
+          `insert into tips (jar_id, chain, tx_hash, status, to_address, name, message, received_at, pending_since, next_check_at, kind)
+           values ($1, $2, $3, 'pending', $4, $5, $6, $7, $7, $7, $8)
            on conflict (jar_id, chain, tx_hash) do nothing returning *`,
-          [args.jarId, args.chain, args.hash, args.recipient, args.name ?? null, args.message ?? null, t],
+          [args.jarId, args.chain, args.hash, args.recipient, args.name ?? null, args.message ?? null, t, args.kind ?? "tip"],
         );
         if (inserted.rows[0]) return process(inserted.rows[0]);
         row = (await find(db, args.jarId, args.chain, args.hash))!;
@@ -316,7 +395,13 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
         "select * from tips where status = 'pending' and (next_check_at is null or next_check_at <= $1) order by next_check_at nulls first limit $2",
         [t, limit],
       );
-      for (const row of rows) await process(row).catch((e) => console.error("tip recheck", row.id, e));
+      for (const row of rows) {
+        await process(row).catch(async (e) => {
+          console.error("tip recheck", row.id, e);
+          // Push it back so one bad claim cannot hold the front of the queue.
+          await later(row, "Could not be checked", false).catch(() => {});
+        });
+      }
       return rows.length;
     },
 
@@ -337,12 +422,23 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
       return rows;
     },
 
+    /** Plain tips (what the badge shows). */
     async totals(jarId: string): Promise<{ usdCents: number; count: number }> {
       const { rows } = await db.query<{ cents: string; count: string }>(
-        "select coalesce(sum(usd_cents), 0) as cents, count(*) as count from tips where jar_id = $1 and status = 'confirmed' and not removed",
+        "select coalesce(sum(usd_cents), 0) as cents, count(*) as count from tips where jar_id = $1 and kind = 'tip' and status = 'confirmed' and not removed",
         [jarId],
       );
       return { usdCents: Number(rows[0]!.cents), count: Number(rows[0]!.count) };
+    },
+
+    /** Buy & burns of one token: dollars spent, how many, and token units burned. */
+    async burnTotals(jarId: string, token: string): Promise<{ usdCents: number; count: number; amount: string }> {
+      const { rows } = await db.query<{ cents: string; count: string; amount: string }>(
+        `select coalesce(sum(usd_cents), 0) as cents, count(*) as count, coalesce(sum(burned), 0) as amount from tips
+         where jar_id = $1 and kind = 'burn' and to_address = $2 and status = 'confirmed' and not removed`,
+        [jarId, token],
+      );
+      return { usdCents: Number(rows[0]!.cents), count: Number(rows[0]!.count), amount: String(rows[0]!.amount) };
     },
 
     async get(q: Queryable, jarId: string, id: string, forUpdate = false): Promise<TipRow | null> {

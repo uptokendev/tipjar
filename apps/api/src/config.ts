@@ -1,4 +1,4 @@
-import type { EvmChainKey, Network } from "@tipjar/core";
+import { DEFAULT_PRICE_RPC, type ChainKey, type Network } from "@tipjar/core";
 
 export interface Config {
   network: Network;
@@ -6,7 +6,9 @@ export interface Config {
   webOrigins: string[];
   port: number;
   trustProxy: boolean;
-  rpcOverrides: Partial<Record<EvmChainKey, string>>;
+  rpcOverrides: Partial<Record<ChainKey, string>>;
+  /** Ethereum mainnet RPC used to read the Chainlink USD prices (also on testnet). */
+  priceRpc: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -24,8 +26,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     arbitrum: env.RPC_ARBITRUM || undefined,
     bnb: env.RPC_BNB || undefined,
     robinhood: env.RPC_ROBINHOOD || undefined,
+    solana: env.RPC_SOLANA || undefined,
   };
-  // Smart-contract wallet proofs are only as honest as the RPC that answers them.
+  // Smart-contract wallet proofs and tip checks are only as honest as the RPC that answers them.
   if (network === "mainnet") {
     const missing = Object.entries(rpcOverrides).filter(([, v]) => !v).map(([k]) => `RPC_${k.toUpperCase()}`);
     if (missing.length) throw new Error(`On mainnet set RPC providers you trust: ${missing.join(", ")}`);
@@ -36,5 +39,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: Number(env.PORT ?? 8787),
     trustProxy: env.TRUST_PROXY === "1",
     rpcOverrides,
+    // Native tips are priced with this. On mainnet it must be trusted too: PRICE_RPC, else
+    // the (required) Ethereum RPC. On testnet RPC_ETHEREUM is Sepolia, so the public default.
+    priceRpc: env.PRICE_RPC || (network === "mainnet" ? rpcOverrides.ethereum! : DEFAULT_PRICE_RPC),
   };
 }

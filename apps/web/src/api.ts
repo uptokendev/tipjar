@@ -1,4 +1,4 @@
-import type { Jar, ProofAction, ProofKind } from "@tipjar/core";
+import type { ChainKey, Jar, ProofAction, ProofKind } from "@tipjar/core";
 
 export const API_URL = ((import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:8787").replace(/\/+$/, "");
 
@@ -47,10 +47,58 @@ export async function getJar(slug: string): Promise<PublicJar | null> {
 export const checkSlug = (slug: string) =>
   request<{ available: boolean; reason?: string }>("GET", `/api/slugs/${encodeURIComponent(slug)}`);
 
-export const createChallenge = (args: { kind: ProofKind; address: string; action: ProofAction; slug: string; wallets: Jar["wallets"]; evmChainId?: number }) =>
+export const createChallenge = (args: { kind: ProofKind; address: string; action: ProofAction; slug: string; wallets?: Jar["wallets"]; tipId?: string; evmChainId?: number }) =>
   request<{ nonce: string; message: string; expiresAt: string }>("POST", "/api/challenges", args);
 
 export const createJar = (jar: Jar, proofs: Proof[]) => request<PublicJar>("POST", "/api/jars", { jar, proofs });
 
 export const updateJar = (slug: string, jar: Jar, proofs: Proof[]) =>
   request<PublicJar>("PUT", `/api/jars/${encodeURIComponent(slug)}`, { jar, proofs });
+
+export interface PublicTip {
+  id: string;
+  chain: ChainKey;
+  tx: string;
+  txUrl: string;
+  from: string | null;
+  symbol: string | null;
+  decimals: number | null;
+  amount: string | null;
+  usdCents: number | null;
+  name: string | null;
+  message: string | null;
+  hidden: boolean;
+  removed: boolean;
+  time: string;
+}
+
+export type TipStatus = "pending" | "confirmed" | "rejected";
+
+/** Records a tip: posted right after the wallet returns the transaction id, then again to follow it. */
+export const claimTip = (args: { slug: string; chain: ChainKey; tx: string; name?: string; message?: string }) =>
+  request<{ status: TipStatus; reason?: string; tip: PublicTip }>("POST", "/api/tips", args);
+
+export interface TipPage {
+  total: { usdCents: number; count: number };
+  tips: PublicTip[];
+  next: string | null;
+}
+
+/** Where one claimed tip stands (the page follows its own claim with this). */
+export const getTipStatus = (slug: string, chain: ChainKey, tx: string) =>
+  request<{ status: TipStatus; reason?: string; tip: PublicTip }>("GET", `/api/jars/${encodeURIComponent(slug)}/tips/${chain}/${encodeURIComponent(tx)}`);
+
+export const getTips = (slug: string, before?: string | null, includeRemoved = false) => {
+  const q = new URLSearchParams();
+  if (before) q.set("before", before);
+  if (includeRemoved) q.set("include", "removed");
+  const qs = q.toString();
+  return request<TipPage>("GET", `/api/jars/${encodeURIComponent(slug)}/tips${qs ? `?${qs}` : ""}`);
+};
+
+export type TipState = "visible" | "hidden" | "removed";
+
+export const setTipState = (slug: string, tipId: string, state: TipState, proof: Proof) =>
+  request<{ tip: PublicTip }>("POST", `/api/jars/${encodeURIComponent(slug)}/tips/${encodeURIComponent(tipId)}/visibility`, { state, proof });
+
+export const badgeUrl = (slug: string) => `${API_URL}/badge/${slug}.svg`;

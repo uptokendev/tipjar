@@ -19,17 +19,31 @@ describe("Solana proofs", () => {
 });
 
 describe("config", () => {
-  it("on mainnet, refuses to start without our own RPCs for contract-wallet checks", () => {
-    expect(() => loadConfig({ NETWORK: "mainnet", WEB_ORIGINS: "https://tip.memewar.zone" })).toThrow(/RPC_ETHEREUM, RPC_BASE, RPC_ARBITRUM, RPC_BNB, RPC_ROBINHOOD/);
-    const ok = loadConfig({
-      NETWORK: "mainnet",
-      WEB_ORIGINS: "https://tip.memewar.zone",
-      RPC_ETHEREUM: "https://a", RPC_BASE: "https://b", RPC_ARBITRUM: "https://c", RPC_BNB: "https://d", RPC_ROBINHOOD: "https://e",
-    });
+  it("on mainnet, refuses to start without our own RPCs for contract-wallet and tip checks", () => {
+    const base = { NETWORK: "mainnet", WEB_ORIGINS: "https://tip.memewar.zone" };
+    const evm = { RPC_ETHEREUM: "https://a", RPC_BASE: "https://b", RPC_ARBITRUM: "https://c", RPC_BNB: "https://d", RPC_ROBINHOOD: "https://e" };
+    expect(() => loadConfig(base)).toThrow(/RPC_ETHEREUM, RPC_BASE, RPC_ARBITRUM, RPC_BNB, RPC_ROBINHOOD, RPC_SOLANA/);
+    expect(() => loadConfig({ ...base, ...evm })).toThrow(/: RPC_SOLANA$/);
+    const ok = loadConfig({ ...base, ...evm, RPC_SOLANA: "https://f" });
     expect(ok.network).toBe("mainnet");
+    expect(ok.priceRpc).toBe("https://a"); // prices come from our own Ethereum RPC, not a public one
+    expect(loadConfig({ ...base, ...evm, RPC_SOLANA: "https://f", PRICE_RPC: "https://p" }).priceRpc).toBe("https://p");
   });
 
   it("testnet may use the public RPCs", () => {
     expect(loadConfig({ NETWORK: "testnet" }).network).toBe("testnet");
+  });
+});
+
+describe("rate limit keys", () => {
+  it("one key per IPv4 address and per IPv6 /64", async () => {
+    const { limitKey } = await import("../../src/app.js");
+    expect(limitKey("203.0.113.7")).toBe("203.0.113.7");
+    expect(limitKey("::ffff:203.0.113.7")).toBe("203.0.113.7");
+    expect(limitKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:1:2::/64");
+    expect(limitKey("2001:db8:1:2::1")).toBe("2001:db8:1:2::/64");
+    expect(limitKey("2001:0db8:0001:0002:ffff::9")).toBe("2001:db8:1:2::/64");
+    expect(limitKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(limitKey("::1")).toBe("0:0:0:0::/64");
   });
 });

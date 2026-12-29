@@ -3,6 +3,7 @@ import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { migrate, pgDb } from "./db.js";
 import { rpcEvmVerifier } from "./proofs.js";
+import { chainlinkPrices, createTipService, rpcTipChecker } from "./tips.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is not set");
@@ -12,13 +13,31 @@ const db = pgDb(databaseUrl);
 const applied = await migrate(db);
 if (applied.length) console.log(`migrations applied: ${applied.join(", ")}`);
 
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides) });
+const tips = createTipService({
+  db,
+  checker: rpcTipChecker(config.network, config.rpcOverrides),
+  prices: chainlinkPrices(config.priceRpc),
+  network: config.network,
+  now: () => new Date(),
+});
+const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips });
+// Claims whose tab was closed before the chain confirmed them.
+let rechecking = false;
+const recheck = setInterval(() => {
+  if (rechecking) return;
+  rechecking = true;
+  tips
+    .recheckPending()
+    .catch((e) => console.error("tip recheck", e))
+    .finally(() => (rechecking = false));
+}, 5_000);
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`tipjar api on :${info.port} (${config.network}), web origins: ${config.webOrigins.join(", ")}`);
 });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
+    clearInterval(recheck);
     server.close();
     void db.close().finally(() => process.exit(0));
   });

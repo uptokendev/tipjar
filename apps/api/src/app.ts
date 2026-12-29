@@ -8,6 +8,11 @@
  *   POST /api/jars                    create a jar: every wallet on it must be proven
  *   PUT  /api/jars/:slug              change a jar: signed by a wallet already on it,
  *                                     and every newly added wallet proven too
+ *   POST /api/tips                    record a tip: the page posts the transaction id
+ *   GET  /api/jars/:slug/tips         recent tips and the total
+ *   GET  /api/jars/:slug/tips/:chain/:tx       where one claimed tip stands (the page polls this)
+ *   POST /api/jars/:slug/tips/:id/visibility   hide or show a message, or remove a tip (signed by the jar)
+ *   GET  /badge/:slug.svg             README badge
  *
  * Money never passes through here. The worst a bug could do is point a jar at the
  * wrong wallet, so every rule below is about who may set a receiving address.
@@ -17,6 +22,14 @@ import { randomBytes } from "node:crypto";
 import {
   buildProofMessage,
   CHAINS,
+  cleanTipText,
+  isChainKey,
+  jarChains,
+  jarRecipient,
+  normalizeTxHash,
+  proofIntent,
+  TipHashError,
+  TipTextError,
   EVM_CHAIN_KEYS,
   EvmTipError,
   isReservedSlug,
@@ -34,6 +47,7 @@ import {
   type ProofKind,
   walletsIntent,
 } from "@tipjar/core";
+import { badgeSvg, compactUsd } from "./badge.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -54,9 +68,10 @@ import {
   updateJar,
   type ChallengeRow,
 } from "./store.js";
+import { TipBusyError, type TipService, type TipState } from "./tips.js";
 
 export class ApiError extends Error {
-  constructor(public status: 400 | 403 | 404 | 409 | 429, message: string) {
+  constructor(public status: 400 | 403 | 404 | 409 | 429 | 503, message: string) {
     super(message);
   }
 }
@@ -65,6 +80,7 @@ export interface AppDeps {
   db: Db;
   config: Config;
   evmVerifier: EvmVerifier;
+  tips: TipService;
   now?: () => Date;
   limiter?: RateLimiter;
 }
@@ -108,8 +124,23 @@ function parseProofInputs(value: unknown): ProofInput[] {
   return out;
 }
 
+/**
+ * The rate-limit key for an address. One IPv6 user usually holds a whole /64, so limits
+ * apply per /64; IPv4 (also IPv4-mapped IPv6) per address.
+ */
+export function limitKey(ip: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mapped) return mapped[1]!;
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail = ""] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left;
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+
 export function createApp(deps: AppDeps) {
-  const { db, config, evmVerifier } = deps;
+  const { db, config, evmVerifier, tips } = deps;
   const now = deps.now ?? (() => new Date());
   const limiter = deps.limiter ?? new RateLimiter();
   const app = new Hono();
@@ -126,13 +157,16 @@ export function createApp(deps: AppDeps) {
   app.use("/api/*", bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ error: "Request too large" }, 413) }));
 
   const clientIp = (c: Context) => {
+    let ip: string | undefined;
     if (config.trustProxy) {
       // The entry our own proxy appended is the last one; anything before it is client-supplied.
-      const fwd = c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim();
-      if (fwd) return fwd;
+      ip = c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim();
     }
-    const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
-    return env?.incoming?.socket?.remoteAddress ?? "local";
+    if (!ip) {
+      const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
+      ip = env?.incoming?.socket?.remoteAddress ?? "local";
+    }
+    return limitKey(ip);
   };
   const limit = (c: Context, bucket: string, max: number, windowMs: number) => {
     if (!limiter.take(`${bucket}:${clientIp(c)}`, max, windowMs)) throw new ApiError(429, "Too many requests. Wait a few minutes and try again.");
@@ -140,7 +174,15 @@ export function createApp(deps: AppDeps) {
 
   app.onError((err, c) => {
     if (err instanceof ApiError) return c.json({ error: err.message }, err.status);
-    if (err instanceof JarError || err instanceof ProofError || err instanceof EvmTipError || err instanceof SolanaTipError) {
+    if (err instanceof TipBusyError) return c.json({ error: err.message }, 503);
+    if (
+      err instanceof JarError ||
+      err instanceof ProofError ||
+      err instanceof EvmTipError ||
+      err instanceof SolanaTipError ||
+      err instanceof TipTextError ||
+      err instanceof TipHashError
+    ) {
       return c.json({ error: err.message }, 400);
     }
     if (err instanceof SyntaxError) return c.json({ error: "Body must be JSON" }, 400);
@@ -154,7 +196,7 @@ export function createApp(deps: AppDeps) {
     limit(c, "read", 600, 60_000);
     const row = await getJar(db, c.req.param("slug").toLowerCase());
     if (!row) throw new ApiError(404, "There is no jar with that name");
-    c.header("cache-control", "public, max-age=30");
+    c.header("cache-control", "public, max-age=0, s-maxage=30"); // browsers always ask again: a change shows at once
     return c.json(rowToPublicJar(row));
   });
 
@@ -176,19 +218,35 @@ export function createApp(deps: AppDeps) {
     const kind = body.kind;
     if (kind !== "evm" && kind !== "solana") throw new ApiError(400, "kind must be evm or solana");
     const action = body.action;
-    if (action !== "create" && action !== "edit") throw new ApiError(400, "action must be create or edit");
+    if (action !== "create" && action !== "edit" && action !== "hide" && action !== "show" && action !== "remove") {
+      throw new ApiError(400, "action must be create, edit, hide, show or remove");
+    }
     const slug = checkSlug(typeof body.slug === "string" ? body.slug.toLowerCase() : body.slug);
     const address = kind === "evm" ? normalizeEvmAddress(String(body.address ?? "")) : parseSolanaAddress(String(body.address ?? "")).toBase58();
-    // The receiving wallets the jar will have after this action. They are written into
-    // the message, and the signature later only counts for a jar with exactly these.
-    const wallets = parseJar({ slug, name: "x", wallets: body.wallets }).wallets;
-    const onNew = jarWallets({ slug, name: "x", wallets }).some((w) => w.kind === kind && w.address === address);
+
+    let subject: { wallets?: Jar["wallets"]; tipId?: string };
+    if (action === "hide" || action === "show" || action === "remove") {
+      // Hiding a message or removing a tip: a wallet on the jar now signs for one tip of this jar.
+      const current = await getJar(db, slug);
+      if (!current) throw new ApiError(404, "There is no jar with that name");
+      if (!jarWallets(rowToJar(current)).some((w) => w.kind === kind && w.address === address)) {
+        throw new ApiError(403, "Sign with a wallet that is on this jar now");
+      }
+      const tip = await tips.get(db, current.id, String(body.tipId ?? ""));
+      if (!tip || tip.status !== "confirmed") throw new ApiError(404, "There is no such tip on this jar");
+      subject = { tipId: String(tip.id) };
+    } else {
+      // The receiving wallets the jar will have after this action. They are written into
+      // the message, and the signature later only counts for a jar with exactly these.
+      subject = { wallets: parseJar({ slug, name: "x", wallets: body.wallets }).wallets };
+    }
+    const onNew = subject.wallets ? jarWallets({ slug, name: "x", wallets: subject.wallets }).some((w) => w.kind === kind && w.address === address) : false;
 
     if (action === "create") {
       if (isReservedSlug(slug)) throw new ApiError(400, "That name is reserved");
       if (await getJar(db, slug)) throw new ApiError(409, "That name is taken");
       if (!onNew) throw new ApiError(400, "This wallet is not one of the jar's wallets");
-    } else {
+    } else if (action === "edit") {
       const current = await getJar(db, slug);
       if (!current) throw new ApiError(404, "There is no jar with that name");
       const onCurrent = jarWallets(rowToJar(current)).some((w) => w.kind === kind && w.address === address);
@@ -202,8 +260,8 @@ export function createApp(deps: AppDeps) {
     const issuedAt = now();
     const expiresAt = new Date(issuedAt.getTime() + PROOF_TTL_SECONDS * 1000);
     const nonce = randomBytes(16).toString("hex");
-    const message = buildProofMessage({ kind, address, action, slug, nonce, origin, evmChainId, network: config.network, wallets, issuedAt, expiresAt });
-    await insertChallenge(db, { nonce, kind, address, action, slug, message, intent: walletsIntent(wallets), expires_at: expiresAt }, issuedAt);
+    const message = buildProofMessage({ kind, address, action, slug, nonce, origin, evmChainId, network: config.network, ...subject, issuedAt, expiresAt });
+    await insertChallenge(db, { nonce, kind, address, action, slug, message, intent: proofIntent(action, subject), expires_at: expiresAt }, issuedAt);
     return c.json({ nonce, message, expiresAt: expiresAt.toISOString() });
   });
 
@@ -215,11 +273,10 @@ export function createApp(deps: AppDeps) {
   async function verifyProofs(
     inputs: ProofInput[],
     action: ProofAction,
-    jar: Jar,
+    slug: string,
+    intent: string,
     chainsFor: (address: string) => EvmChainKey[],
   ): Promise<VerifiedProof[]> {
-    const slug = jar.slug;
-    const intent = walletsIntent(jar.wallets);
     const challenges = await getChallenges(db, inputs.map((p) => p.nonce));
     const byNonce = new Map(challenges.map((ch) => [ch.nonce, ch]));
     const t = now();
@@ -229,7 +286,9 @@ export function createApp(deps: AppDeps) {
       if (!ch || ch.action !== action || ch.slug !== slug) throw new ApiError(400, "A signature does not belong to this jar. Sign again.");
       if (ch.used_at) throw new ApiError(409, "A signature was already used. Sign again.");
       if (new Date(ch.expires_at) <= t) throw new ApiError(400, "A signature expired (10 minutes). Sign again.");
-      if (ch.intent !== intent) throw new ApiError(400, "The wallets changed after you signed. Sign again.");
+      if (ch.intent !== intent) {
+        throw new ApiError(400, action === "create" || action === "edit" ? "The wallets changed after you signed. Sign again." : "This signature is for another tip. Sign again.");
+      }
       if (ch.kind === "evm") {
         const r = await verifyEvmProof({ address: ch.address, message: ch.message, signature: input.signature, chains: chainsFor(ch.address), network: config.network, verifier: evmVerifier });
         out.push({ challenge: ch, signature: input.signature, ...r });
@@ -275,7 +334,7 @@ export function createApp(deps: AppDeps) {
     if (await getJar(db, jar.slug)) throw new ApiError(409, "That name is taken");
 
     const evmChains = jar.wallets.evm?.chains ?? [];
-    const proofs = await verifyProofs(inputs, "create", jar, () => evmChains);
+    const proofs = await verifyProofs(inputs, "create", jar.slug, walletsIntent(jar.wallets), () => evmChains);
 
     // Every wallet on the jar is proven, and no proof is for a wallet that is not on it.
     const proven = new Set(proofs.map((p) => walletKey(p.challenge.kind, p.challenge.address)));
@@ -311,7 +370,7 @@ export function createApp(deps: AppDeps) {
     // An EVM proof is checked on every chain the wallet is on now AND every chain it will
     // be on. A smart-contract wallet only authorises a change if it passes on the chains
     // the jar lists today (the request cannot pick easier ones), and covers the new ones.
-    const proofs = await verifyProofs(inputs, "edit", jar, (address) => {
+    const proofs = await verifyProofs(inputs, "edit", slug, walletsIntent(jar.wallets), (address) => {
       const chains = new Set<EvmChainKey>();
       if (address === before.wallets.evm?.address) before.wallets.evm.chains.forEach((c) => chains.add(c));
       if (address === newEvm?.address) newEvm.chains.forEach((c) => chains.add(c));
@@ -362,6 +421,100 @@ export function createApp(deps: AppDeps) {
       return updated;
     });
     return c.json(rowToPublicJar(row));
+  });
+
+  app.post("/api/tips", async (c) => {
+    limit(c, "tip", 60, 10 * 60_000);
+    const origin = c.req.header("origin");
+    if (!origin || !config.webOrigins.includes(origin)) throw new ApiError(403, "Unknown site");
+    const body = (await c.req.json()) as Record<string, unknown>;
+    const slug = checkSlug(typeof body.slug === "string" ? body.slug.toLowerCase() : body.slug);
+    const row = await getJar(db, slug);
+    if (!row) throw new ApiError(404, "There is no jar with that name");
+    const jar = rowToJar(row);
+    const chain = body.chain;
+    if (!isChainKey(chain) || !jarChains(jar).includes(chain)) throw new ApiError(400, "This jar does not take tips on that network");
+    const hash = normalizeTxHash(chain, body.tx);
+    const name = cleanTipText(body.name, "name");
+    const message = cleanTipText(body.message, "message");
+    const tip = await tips.claim({ jarId: row.id, chain, hash, recipient: jarRecipient(jar, chain)!, name, message });
+    return c.json({ status: tip.status, ...(tip.reason ? { reason: tip.reason } : {}), tip: tips.toPublic(tip) });
+  });
+
+  app.get("/api/jars/:slug/tips", async (c) => {
+    limit(c, "read", 600, 60_000);
+    const row = await getJar(db, c.req.param("slug").toLowerCase());
+    if (!row) throw new ApiError(404, "There is no jar with that name");
+    const before = c.req.query("before") ?? null;
+    if (before !== null && !/^[0-9]{1,18}$/.test(before)) throw new ApiError(400, "before must be a tip id");
+    const max = Math.min(Math.max(Number(c.req.query("limit") ?? 20) || 20, 1), 50);
+    // include=removed: for the jar's edit page, so a removed tip can be put back.
+    const list$ = c.req.query("include") === "removed" ? tips.manageFeed(row.id, before, max + 1) : tips.feed(row.id, before, max + 1);
+    const [list, total] = await Promise.all([list$, tips.totals(row.id)]);
+    const page = list.slice(0, max);
+    c.header("cache-control", "public, max-age=0, s-maxage=10");
+    return c.json({ total, tips: page.map(tips.toPublic), next: list.length > max ? String(page.at(-1)!.id) : null });
+  });
+
+  app.get("/api/jars/:slug/tips/:chain/:tx", async (c) => {
+    limit(c, "read", 600, 60_000);
+    const row = await getJar(db, c.req.param("slug").toLowerCase());
+    if (!row) throw new ApiError(404, "There is no jar with that name");
+    const chain = c.req.param("chain");
+    if (!isChainKey(chain)) throw new ApiError(400, "Unknown network");
+    const tip = await tips.status(row.id, chain, normalizeTxHash(chain, c.req.param("tx")));
+    if (!tip) throw new ApiError(404, "This transaction was not claimed on this jar");
+    c.header("cache-control", "no-store");
+    return c.json({ status: tip.status, ...(tip.reason ? { reason: tip.reason } : {}), tip: tips.toPublic(tip) });
+  });
+
+  app.post("/api/jars/:slug/tips/:id/visibility", async (c) => {
+    limit(c, "write", 20, 60 * 60_000);
+    const slug = checkSlug(c.req.param("slug").toLowerCase());
+    const current = await getJar(db, slug);
+    if (!current) throw new ApiError(404, "There is no jar with that name");
+    const body = (await c.req.json()) as Record<string, unknown>;
+    const state = body.state as TipState;
+    if (state !== "visible" && state !== "hidden" && state !== "removed") throw new ApiError(400, "state must be visible, hidden or removed");
+    const action: ProofAction = state === "visible" ? "show" : state === "hidden" ? "hide" : "remove";
+    const tip = await tips.get(db, current.id, c.req.param("id"));
+    if (!tip || tip.status !== "confirmed") throw new ApiError(404, "There is no such tip on this jar");
+    const inputs = parseProofInputs([body.proof]);
+    const jar = rowToJar(current);
+    const proofs = await verifyProofs(inputs, action, slug, proofIntent(action, { tipId: String(tip.id) }), () => jar.wallets.evm?.chains ?? []);
+
+    const updated = await db.tx(async (q) => {
+      // The signer must still be on the jar when the change is written.
+      const locked = await getJar(q, slug, true);
+      const onJar = new Set(jarWallets(rowToJar(locked!)).map((w) => walletKey(w.kind, w.address)));
+      if (!proofs.every((p) => onJar.has(walletKey(p.challenge.kind, p.challenge.address)))) {
+        throw new ApiError(403, "Sign with a wallet that is on this jar now");
+      }
+      if (locked!.evm_address && proofs.some((p) => p.method === "erc1271" && p.challenge.address === locked!.evm_address)) {
+        const missing = locked!.evm_chains.filter((ch) => !proofs.some((p) => p.verifiedChains.includes(ch)));
+        if (missing.length) throw new ApiError(409, "This jar changed while you were signing. Sign again.");
+      }
+      await consumeChallenges(q, proofs);
+      await saveProofs(q, current.id, proofs);
+      return tips.setState(q, tip.id, state);
+    });
+    return c.json({ tip: tips.toPublic(updated) });
+  });
+
+  app.get("/badge/:file", async (c) => {
+    limit(c, "read", 600, 60_000);
+    const file = c.req.param("file").toLowerCase();
+    const slug = file.endsWith(".svg") ? file.slice(0, -4) : "";
+    const row = SLUG_RE.test(slug) ? await getJar(db, slug) : null;
+    c.header("content-type", "image/svg+xml; charset=utf-8");
+    c.header("x-content-type-options", "nosniff");
+    if (!row) {
+      c.header("cache-control", "public, max-age=60");
+      return c.body(badgeSvg("tip jar", "not found", "#9f9f9f"), 404);
+    }
+    const total = await tips.totals(row.id);
+    c.header("cache-control", "public, max-age=300");
+    return c.body(badgeSvg("tip", total.usdCents > 0 ? `${compactUsd(total.usdCents)} tipped` : "send a tip"));
   });
 
   return app;

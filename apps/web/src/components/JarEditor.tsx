@@ -22,6 +22,8 @@ import { useAccount, useConnect, useDisconnect, useSignMessage } from "wagmi";
 import { checkSlug, createChallenge, createJar, updateJar, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
+import { ShareJar } from "./ShareJar";
+import { TipMessages } from "./TipMessages";
 
 type Props = { mode: "create" } | { mode: "edit"; jar: PublicJar };
 
@@ -172,17 +174,11 @@ export function JarEditor(props: Props) {
   }
 
   if (created) {
-    const url = `${window.location.origin}/${created.slug}`;
     return (
       <div className="card done">
         <h2>Your tip jar is live</h2>
-        <p>Share this link. Anyone can tip {created.name} from $1.</p>
-        <div className="copy-row">
-          <input readOnly value={url} onFocus={(e) => e.target.select()} />
-          <button className="button secondary" onClick={() => navigator.clipboard?.writeText(url)}>
-            Copy
-          </button>
-        </div>
+        <p>Share the link, or put the badge in your README and the button on your site. Anyone can tip {created.name} from $1.</p>
+        <ShareJar slug={created.slug} />
         <a className="button primary" href={`/${created.slug}`}>
           Open the jar
         </a>
@@ -396,6 +392,16 @@ export function JarEditor(props: Props) {
         </button>
         {error && <div className="hint error">{error}</div>}
       </div>
+
+      {props.mode === "edit" && (
+        <>
+          <TipMessages jar={props.jar} />
+          <div className="card">
+            <h2>Share your jar</h2>
+            <ShareJar slug={props.jar.slug} />
+          </div>
+        </>
+      )}
     </>
   );
 }

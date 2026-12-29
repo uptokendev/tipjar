@@ -11,6 +11,9 @@ import { migrate } from "./db.js";
 import { openPglite } from "./pglite.js";
 import { rpcEvmVerifier } from "./proofs.js";
 import { chainlinkPrices, createTipService, rpcTipChecker } from "./tips.js";
+import { readFileSync } from "node:fs";
+import { safeFetch, type FetchedFile } from "./safefetch.js";
+import { createVerificationService } from "./verifications.js";
 
 const config = loadConfig();
 const db = openPglite(process.env.PGLITE_DIR || undefined);
@@ -22,7 +25,17 @@ const tips = createTipService({
   network: config.network,
   now: () => new Date(),
 });
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips });
+// DEV_JARFILES=./files.json ({ "<file url>": "<file text>" }) stands in for websites in local tests.
+// Read on every check, so a test can put a file up after the jar exists.
+const devFilesPath = process.env.DEV_JARFILES;
+const fetchFile = devFilesPath
+  ? async (url: string): Promise<FetchedFile> => {
+      const files = JSON.parse(readFileSync(devFilesPath, "utf8")) as Record<string, string>;
+      return url in files ? { status: 200, body: files[url]!, url } : { status: 404, body: "", url };
+    }
+  : (url: string) => safeFetch(url);
+const verifications = createVerificationService({ db, fetchFile, now: () => new Date() });
+const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications });
 // Claims whose tab was closed before the chain confirmed them.
 let rechecking = false;
 const recheck = setInterval(() => {
@@ -33,6 +46,16 @@ const recheck = setInterval(() => {
     .catch((e) => console.error("tip recheck", e))
     .finally(() => (rechecking = false));
 }, 5_000);
+// Daily recheck of verified jars, and soon after a jar changes.
+let verifying = false;
+const reverify = setInterval(() => {
+  if (verifying) return;
+  verifying = true;
+  verifications
+    .recheckDue()
+    .catch((e) => console.error("verification recheck", e))
+    .finally(() => (verifying = false));
+}, 60_000);
 serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`tipjar api (PGlite) on :${info.port} (${config.network}), web origins: ${config.webOrigins.join(", ")}`);
 });

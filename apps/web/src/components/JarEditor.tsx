@@ -24,6 +24,7 @@ import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
 import { ShareJar } from "./ShareJar";
 import { TipMessages } from "./TipMessages";
+import { VerifyJar } from "./VerifyJar";
 
 type Props = { mode: "create" } | { mode: "edit"; jar: PublicJar };
 
@@ -175,14 +176,17 @@ export function JarEditor(props: Props) {
 
   if (created) {
     return (
-      <div className="card done">
-        <h2>Your tip jar is live</h2>
-        <p>Share the link, or put the badge in your README and the button on your site. Anyone can tip {created.name} from $1.</p>
-        <ShareJar slug={created.slug} />
-        <a className="button primary" href={`/${created.slug}`}>
-          Open the jar
-        </a>
-      </div>
+      <>
+        <div className="card done">
+          <h2>Your tip jar is live</h2>
+          <p>Share the link, or put the badge in your README and the button on your site. Anyone can tip {created.name} from $1.</p>
+          <ShareJar slug={created.slug} />
+          <a className="button primary" href={`/${created.slug}`}>
+            Open the jar
+          </a>
+        </div>
+        <VerifyJar jar={created} />
+      </>
     );
   }
 
@@ -395,6 +399,7 @@ export function JarEditor(props: Props) {
 
       {props.mode === "edit" && (
         <>
+          <VerifyJar jar={props.jar} />
           <TipMessages jar={props.jar} />
           <div className="card">
             <h2>Share your jar</h2>

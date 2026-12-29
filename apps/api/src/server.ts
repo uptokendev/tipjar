@@ -4,6 +4,8 @@ import { loadConfig } from "./config.js";
 import { migrate, pgDb } from "./db.js";
 import { rpcEvmVerifier } from "./proofs.js";
 import { chainlinkPrices, createTipService, rpcTipChecker } from "./tips.js";
+import { safeFetch } from "./safefetch.js";
+import { createVerificationService } from "./verifications.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is not set");
@@ -20,7 +22,8 @@ const tips = createTipService({
   network: config.network,
   now: () => new Date(),
 });
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips });
+const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date() });
+const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications });
 // Claims whose tab was closed before the chain confirmed them.
 let rechecking = false;
 const recheck = setInterval(() => {
@@ -31,6 +34,16 @@ const recheck = setInterval(() => {
     .catch((e) => console.error("tip recheck", e))
     .finally(() => (rechecking = false));
 }, 5_000);
+// Daily recheck of verified jars, and soon after a jar changes.
+let verifying = false;
+const reverify = setInterval(() => {
+  if (verifying) return;
+  verifying = true;
+  verifications
+    .recheckDue()
+    .catch((e) => console.error("verification recheck", e))
+    .finally(() => (verifying = false));
+}, 60_000);
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`tipjar api on :${info.port} (${config.network}), web origins: ${config.webOrigins.join(", ")}`);
 });
@@ -38,6 +51,7 @@ const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(recheck);
+    clearInterval(reverify);
     server.close();
     void db.close().finally(() => process.exit(0));
   });

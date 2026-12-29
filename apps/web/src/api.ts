@@ -2,10 +2,19 @@ import type { ChainKey, Jar, ProofAction, ProofKind } from "@tipjar/core";
 
 export const API_URL = ((import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:8787").replace(/\/+$/, "");
 
+/** A website or GitHub repo that has proven, with a file, that this jar is theirs. */
+export interface PublicVerification {
+  kind: "domain" | "github";
+  label: string;
+  url: string;
+  verifiedAt: string;
+}
+
 export interface PublicJar extends Jar {
   createdAt: string;
   updatedAt: string;
   walletsChangedAt: string | null;
+  verified: PublicVerification[];
 }
 
 export interface Proof {
@@ -102,3 +111,21 @@ export const setTipState = (slug: string, tipId: string, state: TipState, proof:
   request<{ tip: PublicTip }>("POST", `/api/jars/${encodeURIComponent(slug)}/tips/${encodeURIComponent(tipId)}/visibility`, { state, proof });
 
 export const badgeUrl = (slug: string) => `${API_URL}/badge/${slug}.svg`;
+
+/** One place the jar can be verified (its website, its GitHub repo) and the last check. */
+export interface VerificationPlace {
+  kind: "domain" | "github";
+  label: string;
+  fileUrl: string;
+  viewUrl: string;
+  verified: boolean;
+  reason: string | null;
+  checkedAt: string | null;
+}
+
+export const getVerification = (slug: string) =>
+  request<{ places: VerificationPlace[] }>("GET", `/api/jars/${encodeURIComponent(slug)}/verification`);
+
+/** Reads the files again now. `recent`: it was read under 30 s ago, this is that result. */
+export const checkVerification = (slug: string) =>
+  request<{ places: VerificationPlace[]; recent?: boolean }>("POST", `/api/jars/${encodeURIComponent(slug)}/verification`);

@@ -12,6 +12,8 @@
  *   GET  /api/jars/:slug/tips         recent tips and the total
  *   GET  /api/jars/:slug/tips/:chain/:tx       where one claimed tip stands (the page polls this)
  *   POST /api/jars/:slug/tips/:id/visibility   hide or show a message, or remove a tip (signed by the jar)
+ *   GET  /api/jars/:slug/verification          website and GitHub verification, per place
+ *   POST /api/jars/:slug/verification          read the tipjar.json files again now
  *   GET  /badge/:slug.svg             README badge
  *
  * Money never passes through here. The worst a bug could do is point a jar at the
@@ -69,6 +71,7 @@ import {
   type ChallengeRow,
 } from "./store.js";
 import { TipBusyError, type TipService, type TipState } from "./tips.js";
+import type { VerificationService } from "./verifications.js";
 
 export class ApiError extends Error {
   constructor(public status: 400 | 403 | 404 | 409 | 429 | 503, message: string) {
@@ -81,6 +84,7 @@ export interface AppDeps {
   config: Config;
   evmVerifier: EvmVerifier;
   tips: TipService;
+  verifications: VerificationService;
   now?: () => Date;
   limiter?: RateLimiter;
 }
@@ -140,7 +144,7 @@ export function limitKey(ip: string): string {
 }
 
 export function createApp(deps: AppDeps) {
-  const { db, config, evmVerifier, tips } = deps;
+  const { db, config, evmVerifier, tips, verifications } = deps;
   const now = deps.now ?? (() => new Date());
   const limiter = deps.limiter ?? new RateLimiter();
   const app = new Hono();
@@ -197,7 +201,28 @@ export function createApp(deps: AppDeps) {
     const row = await getJar(db, c.req.param("slug").toLowerCase());
     if (!row) throw new ApiError(404, "There is no jar with that name");
     c.header("cache-control", "public, max-age=0, s-maxage=30"); // browsers always ask again: a change shows at once
-    return c.json(rowToPublicJar(row));
+    return c.json({ ...rowToPublicJar(row), verified: await verifications.publicFor(row) });
+  });
+
+  app.get("/api/jars/:slug/verification", async (c) => {
+    limit(c, "read", 600, 60_000);
+    const row = await getJar(db, c.req.param("slug").toLowerCase());
+    if (!row) throw new ApiError(404, "There is no jar with that name");
+    c.header("cache-control", "no-store");
+    return c.json({ places: await verifications.statusFor(row) });
+  });
+
+  // No signature: the files are public and a check only reads them. Each jar is read at
+  // most once per 30 s however many people press the button.
+  app.post("/api/jars/:slug/verification", async (c) => {
+    limit(c, "verify", 10, 10 * 60_000);
+    const origin = c.req.header("origin");
+    if (!origin || !config.webOrigins.includes(origin)) throw new ApiError(403, "Unknown site");
+    const row = await getJar(db, checkSlug(c.req.param("slug").toLowerCase()));
+    if (!row) throw new ApiError(404, "There is no jar with that name");
+    c.header("cache-control", "no-store");
+    if (!limiter.take(`verify-jar:${row.id}`, 1, 30_000)) return c.json({ places: await verifications.statusFor(row), recent: true });
+    return c.json({ places: await verifications.checkJar(row, { fresh: true }) });
   });
 
   app.get("/api/slugs/:slug", async (c) => {
@@ -353,7 +378,8 @@ export function createApp(deps: AppDeps) {
         if (e?.code === "23505") throw new ApiError(409, "That name is taken");
         throw e;
       });
-    return c.json(rowToPublicJar(row), 201);
+    verifications.checkLater(row); // the project may have put the file up already
+    return c.json({ ...rowToPublicJar(row), verified: [] }, 201);
   });
 
   app.put("/api/jars/:slug", async (c) => {
@@ -420,7 +446,9 @@ export function createApp(deps: AppDeps) {
       await saveProofs(q, current.id, proofs);
       return updated;
     });
-    return c.json(rowToPublicJar(row));
+    // New wallets or links lose the badge until the files are read again: do that now.
+    verifications.checkLater(row);
+    return c.json({ ...rowToPublicJar(row), verified: await verifications.publicFor(row) });
   });
 
   app.post("/api/tips", async (c) => {

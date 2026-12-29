@@ -1,0 +1,226 @@
+/**
+ * Website and GitHub verification of jars (core jarfile.ts has the file rules).
+ *
+ * A check reads the file and stores the outcome per jar and kind. The badge shows only
+ * while the stored check still fits the jar: same host or repo, same receiving wallets,
+ * and the file matched within the last 3 days.
+ *
+ * - The file is gone or no longer matches: the badge goes at once.
+ * - The site cannot be reached (timeout, 5xx, 401/403/408/429, which bot walls also
+ *   send): the badge stays, and the check is retried hourly, for up to 3 days after the
+ *   last match. A site that is down for an hour does not cost a project its badge.
+ * - Every jar with a website or GitHub link is read again daily (verified or not, so a
+ *   file put up later is found without a click), and right after any change to the jar.
+ * - One read of a file serves every jar that points at it for 25 s, so many jars naming
+ *   one site cannot make us hammer it. The Check button reads fresh (it has its own limits:
+ *   once per 30 s per jar, 10 per 10 minutes per caller), so a file put up a moment ago counts.
+ */
+
+import { jarAddressKey, matchJarFile, verifySources, type VerifyKind, type VerifySource } from "@tipjar/core";
+import type { Db } from "./db.js";
+import { FetchFailure, type FetchedFile } from "./safefetch.js";
+import { getJarById, rowToJar, type JarRow } from "./store.js";
+
+export const RECHECK_MS = 24 * 60 * 60_000;
+export const RETRY_UNREACHABLE_MS = 60 * 60_000;
+export const BADGE_GRACE_MS = 3 * 24 * 60 * 60_000;
+export const FILE_CACHE_MS = 25_000;
+const KINDS: VerifyKind[] = ["domain", "github"];
+
+export interface VerificationRow {
+  jar_id: string;
+  kind: VerifyKind;
+  target: string;
+  addresses: string;
+  jar_version: number;
+  status: "verified" | "failed";
+  reason: string | null;
+  verified_at: Date | null;
+  checked_at: Date;
+}
+
+/** What the jar page shows. */
+export interface PublicVerification {
+  kind: VerifyKind;
+  label: string;
+  url: string;
+  verifiedAt: string;
+}
+
+/** What the edit page shows, per place the jar can be verified. */
+export interface VerificationStatus {
+  kind: VerifyKind;
+  label: string;
+  fileUrl: string;
+  viewUrl: string;
+  verified: boolean;
+  reason: string | null;
+  checkedAt: string | null;
+}
+
+export type FileFetcher = (url: string) => Promise<FetchedFile>;
+
+export interface VerificationService {
+  /** Reads the files now and stores the outcome. `fresh`: skip the file cache (the Check button). */
+  checkJar(row: JarRow, opts?: { fresh?: boolean }): Promise<VerificationStatus[]>;
+  /** Starts checkJar without waiting (after a jar is created or changed). */
+  checkLater(row: JarRow): void;
+  /** Tests: waits for every checkLater. */
+  settled(): Promise<void>;
+  publicFor(row: JarRow): Promise<PublicVerification[]>;
+  statusFor(row: JarRow): Promise<VerificationStatus[]>;
+  /** One pass of the background loop. Returns how many jars it checked. */
+  recheckDue(limit?: number): Promise<number>;
+}
+
+export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher; now: () => Date }): VerificationService {
+  const { db, fetchFile, now } = deps;
+  const inflight = new Set<Promise<unknown>>();
+  const cache = new Map<string, { at: number; file: Promise<FetchedFile> }>();
+
+  function fetchCached(url: string, fresh: boolean): Promise<FetchedFile> {
+    const t = now().getTime();
+    for (const [k, v] of cache) if (t - v.at >= FILE_CACHE_MS) cache.delete(k);
+    const hit = cache.get(url);
+    if (hit && !fresh) return hit.file;
+    const file = fetchFile(url);
+    file.catch(() => {}); // a failure is cached too; whoever awaits it handles it
+    cache.set(url, { at: t, file });
+    return file;
+  }
+
+  async function readFile(source: VerifySource, row: JarRow, fresh: boolean): Promise<{ ok: true } | { ok: false; reason: string; definite: boolean }> {
+    try {
+      const res = await fetchCached(source.fileUrl, fresh);
+      if (res.status === 404 || res.status === 410) return { ok: false, reason: `No file at ${source.fileUrl}`, definite: true };
+      if ([401, 403, 408, 425, 429].includes(res.status) || res.status >= 500) return { ok: false, reason: `The site answered ${res.status}`, definite: false };
+      if (res.status < 200 || res.status >= 300) return { ok: false, reason: `The site answered ${res.status} for ${source.fileUrl}`, definite: true };
+      const m = matchJarFile(res.body, rowToJar(row));
+      return m.ok ? m : { ...m, definite: true };
+    } catch (e) {
+      if (e instanceof FetchFailure) return { ok: false, reason: e.message, definite: e.definite };
+      return { ok: false, reason: "Could not read the file", definite: false };
+    }
+  }
+
+  const shown = (v: VerificationRow, source: VerifySource | undefined, row: JarRow, t: Date) =>
+    !!source &&
+    v.status === "verified" &&
+    v.target === source.label &&
+    v.addresses === jarAddressKey(rowToJar(row)) &&
+    !!v.verified_at &&
+    t.getTime() - new Date(v.verified_at).getTime() <= BADGE_GRACE_MS;
+
+  async function rowsFor(jarId: string): Promise<VerificationRow[]> {
+    return (await db.query<VerificationRow>("select * from jar_verifications where jar_id = $1", [jarId])).rows;
+  }
+
+  function toStatus(source: VerifySource, v: VerificationRow | undefined, row: JarRow, t: Date): VerificationStatus {
+    const fits = v && v.target === source.label;
+    return {
+      kind: source.kind,
+      label: source.label,
+      fileUrl: source.fileUrl,
+      viewUrl: source.viewUrl,
+      verified: !!v && shown(v, source, row, t),
+      reason: fits ? v!.reason : null,
+      checkedAt: fits ? new Date(v!.checked_at).toISOString() : null,
+    };
+  }
+
+  async function statusFor(row: JarRow): Promise<VerificationStatus[]> {
+    const rows = await rowsFor(row.id);
+    const t = now();
+    return verifySources(rowToJar(row)).map((s) => toStatus(s, rows.find((v) => v.kind === s.kind), row, t));
+  }
+
+  async function checkJar(given: JarRow, fresh = false): Promise<VerificationStatus[]> {
+    // Always the jar as it is now: a queued check must not write back older wallets.
+    const row = (await getJarById(db, given.id)) ?? given;
+    const sources = verifySources(rowToJar(row));
+    const addresses = jarAddressKey(rowToJar(row));
+    await db.query("update jars set verify_checked_at = $2 where id = $1", [row.id, now()]);
+    // A link that was removed (or no longer gives a source) takes its result with it.
+    const gone = KINDS.filter((k) => !sources.some((s) => s.kind === k));
+    if (gone.length) await db.query("delete from jar_verifications where jar_id = $1 and kind = any($2::text[])", [row.id, gone]);
+
+    const before = await rowsFor(row.id);
+    await Promise.all(
+      sources.map(async (source) => {
+          const result = await readFile(source, row, fresh);
+          const t = now();
+          const prev = before.find((v) => v.kind === source.kind);
+          let status: VerificationRow["status"] = "failed";
+          let reason: string | null = null;
+          let verifiedAt: Date | null = null;
+          if (result.ok) {
+            status = "verified";
+            verifiedAt = t;
+          } else if (!result.definite && prev && shown(prev, source, row, t)) {
+            // Could not read it this time. Keep the badge until the grace period runs out.
+            status = "verified";
+            verifiedAt = prev.verified_at;
+            reason = `Last check could not read the file: ${result.reason}`;
+          } else {
+            reason = result.reason;
+          }
+          await db.query(
+            `insert into jar_verifications (jar_id, kind, target, addresses, jar_version, status, reason, verified_at, checked_at)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             on conflict (jar_id, kind) do update set target = $3, addresses = $4, jar_version = $5, status = $6, reason = $7,
+               verified_at = $8, checked_at = $9
+             where jar_verifications.jar_version <= excluded.jar_version -- never over a check of a newer jar
+            `,
+            [row.id, source.kind, source.label, addresses, row.version, status, reason, verifiedAt, t],
+          );
+        }),
+    );
+    return statusFor(row);
+  }
+
+  return {
+    checkJar: (row, opts) => checkJar(row, opts?.fresh ?? false),
+    checkLater(row) {
+      const p = checkJar(row)
+        .catch((e) => console.error("verification", e))
+        .finally(() => inflight.delete(p));
+      inflight.add(p);
+    },
+    async settled() {
+      while (inflight.size) await Promise.all([...inflight]);
+    },
+    async publicFor(row) {
+      const rows = await rowsFor(row.id);
+      const t = now();
+      const out: PublicVerification[] = [];
+      for (const source of verifySources(rowToJar(row))) {
+        const v = rows.find((r) => r.kind === source.kind);
+        if (v && shown(v, source, row, t)) out.push({ kind: source.kind, label: source.label, url: source.kind === "domain" ? `https://${source.label}` : source.viewUrl, verifiedAt: new Date(v.verified_at!).toISOString() });
+      }
+      return out;
+    },
+    statusFor,
+    async recheckDue(limit = 20) {
+      const t = now().getTime();
+      const { rows } = await db.query<JarRow>(
+        `select j.* from jars j
+         where (
+           ((j.links ->> 'website') is not null or (j.links ->> 'github') is not null)
+             and (j.verify_checked_at is null or j.verify_checked_at < $1)
+         ) or exists (
+           select 1 from jar_verifications v where v.jar_id = j.id and (
+             (v.status = 'verified' and v.reason is not null and v.checked_at < $2)
+             or (v.jar_version <> j.version and v.checked_at < $3)
+           )
+         )
+         order by j.verify_checked_at nulls first limit $4`,
+        [new Date(t - RECHECK_MS), new Date(t - RETRY_UNREACHABLE_MS), new Date(t - 5_000), limit],
+      );
+      // Four jars at a time.
+      for (let i = 0; i < rows.length; i += 4) {
+        await Promise.all(rows.slice(i, i + 4).map((r) => checkJar(r).catch((e) => console.error("verification recheck", e))));
+      }
+      return rows.length;
+    },
+  };
+}

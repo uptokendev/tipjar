@@ -16,8 +16,8 @@ Hosted at `tip.memewar.zone` (coming). MIT licensed; run your own copy if you li
 | 1 | Repo, spec | done |
 | 2 | `packages/core` + jar page, plain tips on all six testnets | done |
 | 3 | Create and change a jar on the site, one signature per wallet, API + Postgres | done |
-| 4 | Tips checked on chain and listed on the jar, totals, README badge, website button | **this version** |
-| 5 | "Verified" badge via a file on the project's domain or GitHub repo | |
+| 4 | Tips checked on chain and listed on the jar, totals, README badge, website button | done |
+| 5 | "Verified" badge via a file on the project's domain or GitHub repo | **this version** |
 | 5b | Buy & burn: a tip buys the project's token and burns it | |
 | 6 | Mainnet | |
 
@@ -25,9 +25,10 @@ Hosted at `tip.memewar.zone` (coming). MIT licensed; run your own copy if you li
 
 ```
 packages/core   chains, token allowlist, dollar math, Chainlink prices, transfer builders,
-                tip checks (read a tip back from chain), jar format, wallet proof messages
+                tip checks (read a tip back from chain), jar format, wallet proof messages,
+                the tipjar.json verification file
 packages/embed  the website button: one script tag
-apps/api        Hono + Postgres: jars, wallet ownership proofs, tips, badge
+apps/api        Hono + Postgres: jars, wallet ownership proofs, tips, badge, verification
 apps/web        Vite + React: jar page, create and change a jar
 ```
 
@@ -98,6 +99,38 @@ The button is a link drawn in a closed shadow root (the site's CSS cannot touch 
 the jar in a small window where the tipper connects a wallet; no wallet code runs on the host
 page. Options: `data-label="Support us"`, `data-theme="light"`. The jar page and the editor show
 both snippets ready to copy.
+
+## Verify your jar
+
+Anyone can create a jar called "Uniswap". A jar shows "Verified example.org" only when that
+site (or GitHub repo) publishes a file naming the jar and every one of its receiving wallets:
+
+```json
+{
+  "jars": [
+    { "slug": "my-project", "evm": "0x…", "solana": "…" }
+  ]
+}
+```
+
+| Link on the jar | Where the file goes |
+|---|---|
+| Website `https://example.org` | `https://example.org/.well-known/tipjar.json` |
+| GitHub repo `https://github.com/acme/tool` | `tipjar.json` in the repo root, default branch |
+| GitHub user or org `https://github.com/acme` | `tipjar.json` in the root of `acme/.github` |
+
+The editor shows the file ready to copy and has a Check button (no signature: the file is the
+proof). One file can list several jars. The badge names the exact host or repo, in punycode for
+non-ASCII names, so a look-alike domain shows as what it is.
+
+- A wallet or link change drops the badge until the file matches the jar again; the API reads
+  the files again right after any change.
+- Every jar with a link is read again daily. A file that is gone or no longer matches drops the
+  badge at once. A site that cannot be reached keeps it for up to 3 days, retried hourly.
+- The server reads the file with `apps/api/src/safefetch.ts`: https on port 443 only, every
+  address the name resolves to must be public (checked inside the connection's own DNS lookup,
+  so rebinding does not help), at most 3 redirects on the same terms, 16 KB, 5 seconds. A jar
+  is read at most once per 30 seconds however often Check is pressed.
 
 ## What a tip transaction looks like
 

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { badgeUrl } from "../api";
 
-function CopyRow({ value, multiline = false }: { value: string; multiline?: boolean }) {
+export function CopyRow({ value, multiline = false, rows = 3 }: { value: string; multiline?: boolean; rows?: number }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     void navigator.clipboard?.writeText(value).then(() => {
@@ -13,7 +13,7 @@ function CopyRow({ value, multiline = false }: { value: string; multiline?: bool
   return (
     <div className="copy-row">
       {multiline ? (
-        <textarea readOnly rows={3} value={value} onFocus={(e) => e.target.select()} />
+        <textarea readOnly rows={rows} value={value} onFocus={(e) => e.target.select()} />
       ) : (
         <input readOnly value={value} onFocus={(e) => e.target.select()} />
       )}

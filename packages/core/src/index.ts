@@ -8,3 +8,4 @@ export * from "./jar.js";
 export * from "./proof.js";
 export * from "./verify.js";
 export * from "./tiptext.js";
+export * from "./jarfile.js";

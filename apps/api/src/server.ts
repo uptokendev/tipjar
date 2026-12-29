@@ -8,7 +8,7 @@ import { safeFetch } from "./safefetch.js";
 import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
 import { serveWeb } from "./web.js";
-import { createOwnerRegistry } from "./owners.js";
+import { createOwnerRegistry, dbOwnerStore } from "./owners.js";
 import { createShare } from "./share.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -24,7 +24,7 @@ const applied = await migrate(db);
 if (applied.length) console.log(`migrations applied: ${applied.join(", ")}`);
 
 const tokens = createTokenInfo({ network: config.network, overrides: config.rpcOverrides });
-const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl }) : undefined;
+const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl, store: dbOwnerStore(db) }) : undefined;
 const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date(), ownerRegistry });
 const tips = createTipService({
   db,

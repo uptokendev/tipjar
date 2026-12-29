@@ -72,14 +72,17 @@ export interface VerificationService {
   checkLater(row: JarRow): void;
   /** Tests: waits for every checkLater. */
   settled(): Promise<void>;
-  publicFor(row: JarRow): Promise<PublicVerification[]>;
+  /** `rows`: the jar's verification rows, if the caller already loaded them (see rowsForJars). */
+  publicFor(row: JarRow, rows?: VerificationRow[]): Promise<PublicVerification[]>;
+  /** The verification rows of several jars in one query, by jar id. */
+  rowsForJars(jarIds: string[]): Promise<Map<string, VerificationRow[]>>;
   /**
    * Why the jar's Buy & burn token counts as the jar's own: "registry" (the owner registry
    * names one of the jar's wallets as its owner; only this opens plain tips), else "file"
    * (listed in a tipjar.json that verifies the jar now), or null (not proven, or no token).
    * `answer`: the registry's answer for the jar's token, if the caller already has it.
    */
-  burnProof(row: JarRow, answer?: OwnerAnswer): Promise<BurnProof | null>;
+  burnProof(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[]): Promise<BurnProof | null>;
   /** The registry's answer for one token. */
   owners(chain: ChainKey, token: string): Promise<OwnerAnswer>;
   /**
@@ -230,8 +233,8 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
     async settled() {
       while (inflight.size) await Promise.all([...inflight]);
     },
-    async publicFor(row) {
-      const rows = await rowsFor(row.id);
+    async publicFor(row, given) {
+      const rows = given ?? (await rowsFor(row.id));
       const t = now();
       const out: PublicVerification[] = [];
       for (const source of verifySources(rowToJar(row))) {
@@ -247,12 +250,19 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
       const row = await getJarById(db, jarId);
       return row ? ownership(rowToJar(row)) : "unknown";
     },
-    async burnProof(row, answer) {
+    async rowsForJars(jarIds) {
+      const out = new Map<string, VerificationRow[]>(jarIds.map((id) => [String(id), []]));
+      if (!jarIds.length) return out;
+      const { rows } = await db.query<VerificationRow>("select * from jar_verifications where jar_id = any($1::bigint[])", [jarIds]);
+      for (const r of rows) out.get(String(r.jar_id))?.push(r);
+      return out;
+    },
+    async burnProof(row, answer, given) {
       const jar = rowToJar(row);
       if (!jar.burn) return null;
       if ((await ownership(jar, answer)) === "yes") return "registry";
       const key = tokenKey(jar.burn.chain, jar.burn.token);
-      const rows = await rowsFor(row.id);
+      const rows = given ?? (await rowsFor(row.id));
       const t = now();
       const inFile = verifySources(jar).some((source) => {
         const v = rows.find((r) => r.kind === source.kind);

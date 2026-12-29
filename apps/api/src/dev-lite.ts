@@ -17,7 +17,7 @@ import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
 import { createShare } from "./share.js";
 import { serveWeb } from "./web.js";
-import { createOwnerRegistry } from "./owners.js";
+import { createOwnerRegistry, dbOwnerStore } from "./owners.js";
 
 const config = loadConfig();
 const db = openPglite(process.env.PGLITE_DIR || undefined);
@@ -32,7 +32,7 @@ const fetchFile = devFilesPath
       return url in files ? { status: 200, body: files[url]!, url } : { status: 404, body: "", url };
     }
   : (url: string) => safeFetch(url);
-const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl }) : undefined;
+const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl, store: dbOwnerStore(db) }) : undefined;
 const verifications = createVerificationService({ db, fetchFile, now: () => new Date(), ownerRegistry });
 const tips = createTipService({
   db,

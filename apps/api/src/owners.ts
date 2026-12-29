@@ -6,12 +6,14 @@
  *   200 {"owners":[{"address":"...","source":"launch"|"claim"}]}
  *
  * The answer only ever opens plain tips for a jar that already holds one of those wallets
- * (which signed for the jar). A lookup never throws: anything but a well-formed answer is a
- * failure, marked as such so a paid tip is not rejected over it. While the registry fails,
- * the last good answer is used for up to an hour.
+ * (which signed for the jar). A lookup never throws: anything but a 200 with an owners list
+ * is a failure, marked as such so a paid tip is not rejected over it. An entry that is not an
+ * address of the token's chain is left out. While the registry fails, the last good answer is
+ * used for up to an hour, also after a restart (it is kept in the database too).
  */
 
 import { CHAINS, type ChainKey } from "@tipjar/core";
+import type { Queryable } from "./db.js";
 
 export interface TokenOwner {
   address: string;
@@ -43,17 +45,48 @@ export const noOwnerRegistry: OwnerRegistry = { owners: async () => ({ owners: [
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
-/** The owners in a registry answer. Throws unless every part of it has the expected shape. */
+/**
+ * The owners in a registry answer. Throws when there is no owners list. An entry that is not
+ * an address of the token's chain (or has no known source) is left out: leaving one out can
+ * only keep a jar closed, never open one.
+ */
 function parseOwners(chain: ChainKey, json: unknown): TokenOwner[] {
   const list = (json as { owners?: unknown } | null)?.owners;
   if (!Array.isArray(list)) throw new Error("no owners list");
   const address = CHAINS[chain].kind === "evm" ? EVM_ADDRESS : SOLANA_ADDRESS;
-  return list.map((o) => {
+  const out: TokenOwner[] = [];
+  for (const o of list) {
     const owner = o as Partial<TokenOwner> | null;
-    if (typeof owner?.address !== "string" || !address.test(owner.address)) throw new Error("bad owner address");
-    if (owner.source !== "launch" && owner.source !== "claim") throw new Error("bad owner source");
-    return { address: owner.address, source: owner.source };
-  });
+    if (typeof owner?.address !== "string" || !address.test(owner.address)) continue;
+    if (owner.source !== "launch" && owner.source !== "claim") continue;
+    out.push({ address: owner.address, source: owner.source });
+  }
+  return out;
+}
+
+/** Where the last good answer per token is kept, so it outlives a restart. */
+export interface OwnerStore {
+  load(chain: ChainKey, token: string): Promise<{ at: number; owners: TokenOwner[] } | null>;
+  save(chain: ChainKey, token: string, owners: TokenOwner[], at: number): Promise<void>;
+}
+
+/** The owner_answers table (migration 009). */
+export function dbOwnerStore(db: Queryable): OwnerStore {
+  return {
+    async load(chain, token) {
+      const { rows } = await db.query<{ owners: TokenOwner[]; answered_at: Date }>("select owners, answered_at from owner_answers where chain = $1 and token = $2", [chain, token]);
+      const r = rows[0];
+      return r ? { at: new Date(r.answered_at).getTime(), owners: r.owners } : null;
+    },
+    async save(chain, token, owners, at) {
+      await db.query(
+        `insert into owner_answers (chain, token, owners, answered_at) values ($1, $2, $3::jsonb, $4)
+         on conflict (chain, token) do update set owners = excluded.owners, answered_at = excluded.answered_at
+         where owner_answers.answered_at <= excluded.answered_at`,
+        [chain, token, JSON.stringify(owners), new Date(at)],
+      );
+    },
+  };
 }
 
 async function readCapped(res: Response): Promise<string> {
@@ -74,7 +107,7 @@ async function readCapped(res: Response): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-export function createOwnerRegistry(deps: { url: string; fetch?: typeof fetch; now?: () => number; timeoutMs?: number }): OwnerRegistry {
+export function createOwnerRegistry(deps: { url: string; fetch?: typeof fetch; now?: () => number; timeoutMs?: number; store?: OwnerStore }): OwnerRegistry {
   const f = deps.fetch ?? fetch;
   const now = deps.now ?? Date.now;
   interface Entry {
@@ -111,14 +144,17 @@ export function createOwnerRegistry(deps: { url: string; fetch?: typeof fetch; n
       // While it loads, everyone waits for the same request.
       const entry: Entry = { until: Infinity, answer: Promise.resolve({ owners: [], failed: true }), good: hit?.good };
       entry.answer = load(chain, token).then(
-        (owners) => {
+        async (owners) => {
           entry.good = { at: now(), owners };
           entry.until = now() + OWNER_TTL_MS;
+          await deps.store?.save(chain, token, owners, entry.good.at).catch((e) => console.warn("owner registry save", key, (e as Error).message));
           return { owners, failed: false };
         },
-        (e) => {
+        async (e) => {
           entry.until = now() + OWNER_FAILED_TTL_MS;
           console.warn("owner registry", key, (e as Error).message);
+          // Not in memory (a restart, or pushed out of the cache): the copy in the database.
+          if (!entry.good && deps.store) entry.good = (await deps.store.load(chain, token).catch(() => null)) ?? undefined;
           const recent = entry.good && now() - entry.good.at <= OWNER_STALE_MS;
           return { owners: recent ? entry.good!.owners : [], failed: true };
         },

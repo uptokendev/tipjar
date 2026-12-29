@@ -1,8 +1,8 @@
 import { jarFileFor, nativeAsset } from "@tipjar/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
-import { createOwnerRegistry, OWNER_FAILED_TTL_MS, OWNER_MAX_BYTES, OWNER_STALE_MS, OWNER_TTL_MS, type OwnerRegistry, type TokenOwner } from "../../src/owners.js";
-import { FAILING_TTL_MS, MAX_PENDING_PER_JAR } from "../../src/tips.js";
+import { createOwnerRegistry, dbOwnerStore, OWNER_FAILED_TTL_MS, OWNER_MAX_BYTES, OWNER_STALE_MS, OWNER_TTL_MS, type OwnerRegistry, type TokenOwner } from "../../src/owners.js";
+import { FAILING_TTL_MS } from "../../src/tips.js";
 import { evmSigner, jarBody, ORIGIN, setup, solanaSigner } from "../helpers.js";
 
 const TOKEN = "0x532f27101965dd16442E59d40670FaF5eBB142E4";
@@ -129,9 +129,12 @@ describe("plain tips on a jar with a coin", () => {
     const no = await plain("acme", HASH(1));
     expect(no.status).toBe(200);
     expect(no.body).toMatchObject({ status: "rejected", reason: REFUSED });
+    expect(no.body.tip).toBeUndefined();
     expect(s.checks).toEqual([]); // never read from chain
     expect((await plain("acme", HASH(1))).body.status).toBe("rejected");
-    expect((await s.call("GET", `/api/jars/acme/tips/base/${HASH(1)}`)).body).toMatchObject({ status: "rejected", reason: REFUSED });
+    // Not stored: nothing to look up, and nothing an attacker's junk can fill up.
+    expect((await s.call("GET", `/api/jars/acme/tips/base/${HASH(1)}`)).status).toBe(404);
+    expect((await s.db.query("select count(*)::int as n from tips")).rows[0]).toEqual({ n: 0 });
     expect((await s.call("GET", "/api/jars/acme/tips")).body.total).toEqual({ usdCents: 0, count: 0 });
 
     r.known.set(`base:${TOKEN}`, owns(wallet.address));
@@ -151,12 +154,12 @@ describe("plain tips on a jar with a coin", () => {
     expect((await plain("acme", HASH(1))).body.status).toBe("confirmed");
   });
 
-  it("refused claims are capped per jar", async () => {
+  it("many refused claims store nothing and never block the jar", async () => {
     s = await setup();
     await makeJar("acme", { chain: "base", token: TOKEN });
-    const id = (await s.db.query<{ id: string }>("select id from jars")).rows[0]!.id;
-    for (let i = 0; i < MAX_PENDING_PER_JAR; i++) await s.tips.claim({ jarId: id, chain: "base", hash: HASH(i + 10), recipient: OTHER, gate: "no" });
-    expect((await plain("acme", HASH(1))).status).toBe(503);
+    for (let i = 0; i < 250; i++) expect((await s.tips.claim({ jarId: (await s.db.query<{ id: string }>("select id from jars")).rows[0]!.id, chain: "base", hash: HASH(i + 10), recipient: OTHER, gate: "no" }))).toBeNull();
+    expect((await s.db.query("select count(*)::int as n from tips")).rows[0]).toEqual({ n: 0 });
+    expect((await plain("acme", HASH(1))).body).toMatchObject({ status: "rejected", reason: REFUSED });
   });
 
   it("stays pending while the registry cannot be asked, and counts once it names the owner", async () => {
@@ -169,8 +172,8 @@ describe("plain tips on a jar with a coin", () => {
     expect((await plain("acme", HASH(1))).body.status).toBe("pending");
     s.clock.advance(60_000);
     await s.tips.recheckPending();
-    expect((await plain("acme", HASH(1))).body.status).toBe("pending");
-    expect(s.checks).toEqual([]); // not read from chain before the owner is known
+    expect((await plain("acme", HASH(1))).body).toMatchObject({ status: "pending", reason: "Could not check the coin's owner right now" });
+    expect(s.checks.length).toBeGreaterThan(0); // read from chain like any tip; the owner decides last
 
     r.state.down = false;
     r.known.set(`base:${TOKEN}`, owns(wallet.address));
@@ -190,7 +193,57 @@ describe("plain tips on a jar with a coin", () => {
     s.clock.advance(60_000);
     await s.tips.recheckPending();
     expect((await s.call("GET", `/api/jars/acme/tips/base/${HASH(1)}`)).body).toMatchObject({ status: "rejected", reason: REFUSED });
-    expect(s.checks).toEqual([]);
+  });
+
+  it("a made-up hash claimed while the registry cannot be asked ends after an hour, like on any jar", async () => {
+    const r = fakeRegistry();
+    s = await setup({ ownerRegistry: r.registry });
+    await makeJar("acme", { chain: "base", token: TOKEN });
+    r.state.down = true;
+    expect((await plain("acme", HASH(1))).body.status).toBe("pending");
+    for (let i = 0; i < 13; i++) {
+      s.clock.advance(5 * 60_000);
+      await s.tips.recheckPending();
+    }
+    expect((await s.call("GET", `/api/jars/acme/tips/base/${HASH(1)}`)).body).toMatchObject({ status: "rejected", reason: "Not confirmed on chain within an hour" });
+  });
+
+  it("a copycat's text on a refused claim is blanked when the tipper's own text comes, and does not come back", async () => {
+    const r = fakeRegistry();
+    s = await setup({ ownerRegistry: r.registry });
+    const { wallet } = await makeJar("acme", { chain: "base", token: TOKEN });
+    s.chainTx.set(`base:${HASH(5)}`, confirmed());
+    const copycat = { slug: "acme", chain: "base", tx: HASH(5), name: "copycat", message: "words the tipper never wrote" };
+    // Claimed first by a copycat while the registry is down, then refused once it answers.
+    r.state.down = true;
+    expect((await s.call("POST", "/api/tips", copycat)).body.status).toBe("pending");
+    r.state.down = false;
+    s.clock.advance(60_000);
+    await s.tips.recheckPending();
+    expect((await s.call("GET", `/api/jars/acme/tips/base/${HASH(5)}`)).body.status).toBe("rejected");
+    // The tipper's own claim brings other text: neither is kept.
+    expect((await s.call("POST", "/api/tips", { slug: "acme", chain: "base", tx: HASH(5), name: "alice", message: "cheers" })).body.status).toBe("rejected");
+    expect((await s.db.query("select name, message, text_contested from tips")).rows[0]).toEqual({ name: null, message: null, text_contested: true });
+    // The owner is confirmed and the copycat sends it again: it counts, without words.
+    r.known.set(`base:${TOKEN}`, owns(wallet.address));
+    s.clock.advance(60_000);
+    expect((await s.call("POST", "/api/tips", copycat)).body.status).toBe("confirmed");
+    const { tips } = (await s.call("GET", "/api/jars/acme/tips")).body;
+    expect(tips.map((t: { name: string | null; message: string | null }) => [t.name, t.message])).toEqual([[null, null]]);
+  });
+
+  it("a copycat who claims after the owner is confirmed, past the grace, gets no words on the tip", async () => {
+    const r = fakeRegistry();
+    s = await setup({ ownerRegistry: r.registry });
+    const { wallet } = await makeJar("acme", { chain: "base", token: TOKEN });
+    s.chainTx.set(`base:${HASH(5)}`, confirmed());
+    const copycat = { slug: "acme", chain: "base", tx: HASH(5), name: "copycat", message: "words the tipper never wrote" };
+    expect((await s.call("POST", "/api/tips", copycat)).body.status).toBe("rejected"); // refused, not stored
+    r.known.set(`base:${TOKEN}`, owns(wallet.address));
+    s.clock.advance(5 * 60_000);
+    expect((await s.call("POST", "/api/tips", copycat)).body.status).toBe("confirmed");
+    const { tips } = (await s.call("GET", "/api/jars/acme/tips")).body;
+    expect(tips.map((t: { name: string | null; message: string | null }) => [t.name, t.message])).toEqual([[null, null]]);
   });
 
   it("after a day of outage the claim ends, and can be sent again", async () => {
@@ -235,6 +288,8 @@ describe("jars by token", () => {
     expect(jars.map((j) => j.slug)).toEqual(["first", "second"]); // the owner's first, though it is older
     expect(jars[0]).toMatchObject({ burnProven: true, burnProof: "registry", tipsAllowed: true });
     expect(jars[1]).toMatchObject({ burnProven: false, burnProof: null, tipsAllowed: false, verified: [] });
+    // Each entry is exactly what the jar's own page gets.
+    for (const j of jars) expect(j).toEqual((await s.call("GET", `/api/jars/${j.slug}`)).body);
     expect((await s.call("GET", `/api/jars?token=bnb:${TOKEN}`)).body).toEqual({ jars: [] });
   });
 
@@ -466,12 +521,40 @@ describe("asking the registry", () => {
     ["not JSON", () => answer("<html>")],
     ["null", () => answer("null")],
     ["no list", () => answer({ owners: "x" })],
-    ["a bad address", () => answer({ owners: [{ address: "0x1", source: "claim" }] })],
-    ["a bad source", () => answer({ owners: [{ address: OWNER, source: "guess" }] })],
-    ["one bad entry among good ones", () => answer({ owners: [...good.owners, null] })],
     ["too large", () => answer(JSON.stringify(good) + " ".repeat(OWNER_MAX_BYTES))],
   ])("refuses %s", async (_name, respond) => {
     expect(await registry(respond).r.owners("base", TOKEN)).toEqual(failed);
+  });
+
+  it("leaves out entries that are not an owner on the token's chain, and keeps the rest", async () => {
+    const solana = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+    const mixed = { owners: [null, { address: "0x1", source: "claim" }, { address: OWNER, source: "guess" }, { address: solana, source: "launch" }, ...good.owners] };
+    expect(await registry(() => answer(mixed)).r.owners("base", TOKEN)).toEqual({ owners: good.owners, failed: false });
+    expect(await registry(() => answer({ owners: [{ address: OWNER, source: "claim" }] })).r.owners("solana", solana)).toEqual({ owners: [], failed: false });
+  });
+
+  it("keeps the last good answer in the database, so a restart during an outage keeps a proven jar open for the hour", async () => {
+    s = await setup();
+    let up = true;
+    let t = 1_000_000;
+    const make = () =>
+      createOwnerRegistry({
+        url: "https://launchpad.example/api/beer/owners",
+        now: () => t,
+        store: dbOwnerStore(s!.db),
+        fetch: (async () => (up ? answer(good) : answer("", 502))) as unknown as typeof fetch,
+      });
+    expect(await make().owners("base", TOKEN)).toEqual({ owners: good.owners, failed: false });
+    up = false;
+    t += 10 * 60_000;
+    // A new instance (a restarted server) has nothing in memory.
+    expect(await make().owners("base", TOKEN)).toEqual({ owners: good.owners, failed: true });
+    t += OWNER_STALE_MS;
+    expect(await make().owners("base", TOKEN)).toEqual(failed);
+    // A newer good answer replaces it.
+    up = true;
+    expect(await make().owners("base", TOKEN)).toEqual({ owners: good.owners, failed: false });
+    expect((await s.db.query("select count(*)::int as n from owner_answers")).rows[0]).toEqual({ n: 1 });
   });
 
   it("gives up after the timeout", async () => {

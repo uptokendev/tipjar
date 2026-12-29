@@ -41,12 +41,14 @@ export class ApiCallError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  // A file is sent as it is, everything else as JSON.
+  const file = body instanceof Blob;
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {
       method,
-      headers: body === undefined ? {} : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? {} : { "content-type": file ? body.type || "application/octet-stream" : "application/json" },
+      body: body === undefined ? undefined : file ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiCallError("Could not reach the server. Check your connection and try again.", 0);
@@ -67,6 +69,11 @@ export async function getJar(slug: string): Promise<PublicJar | null> {
 
 export const checkSlug = (slug: string) =>
   request<{ available: boolean; reason?: string }>("GET", `/api/slugs/${encodeURIComponent(slug)}`);
+
+export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
+
+/** Stores a jar logo; the answer is the link to put on the jar. */
+export const uploadLogo = (file: File) => request<{ id: string; url: string }>("POST", "/api/logos", file);
 
 export const createChallenge = (args: { kind: ProofKind; address: string; action: ProofAction; slug: string; wallets?: Jar["wallets"]; burn?: Jar["burn"]; coin?: Jar["coin"]; tipId?: string; evmChainId?: number }) =>
   request<{ nonce: string; message: string; expiresAt: string }>("POST", "/api/challenges", args);

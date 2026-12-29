@@ -16,6 +16,7 @@ import { safeFetch, type FetchedFile } from "./safefetch.js";
 import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
 import { createShare } from "./share.js";
+import { deleteUnusedLogos } from "./store.js";
 import { serveWeb } from "./web.js";
 import { createOwnerRegistry } from "./owners.js";
 
@@ -47,7 +48,7 @@ const tips = createTipService({
   network: config.network,
   now: () => new Date(),
 });
-const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
+const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins });
 const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
 // WEB_DIST: serve the built web app too, as the real server does.
 if (process.env.WEB_DIST) await serveWeb(app, process.env.WEB_DIST, share);
@@ -71,6 +72,10 @@ const reverify = setInterval(() => {
     .catch((e) => console.error("verification recheck", e))
     .finally(() => (verifying = false));
 }, 60_000);
+// Uploaded logos no jar uses, after a day.
+const logoCleanup = setInterval(() => {
+  deleteUnusedLogos(db, new Date()).catch((e) => console.error("logo cleanup", e));
+}, 60 * 60_000);
 serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`tipjar api (PGlite) on :${info.port} (${config.network}), web origins: ${config.webOrigins.join(", ")}`);
 });

@@ -53,6 +53,15 @@ really belong to whoever set them.
 
 Not supported yet: a Solana multisig vault as a receiving wallet (it cannot sign a message).
 
+## Logos
+
+A jar's logo is uploaded in the editor. `POST /api/logos` takes the image file as the request body
+(PNG, JPEG or WebP, told apart by its first bytes, at most 2 MB and 40 million pixels). The API
+redraws it as a 256x256 PNG without metadata, keeps it in Postgres and answers with
+`{"id": "<sha256>", "url": "<PUBLIC_URL>/logos/<sha256>.png"}`. A logo no jar uses is deleted after
+a day. Jars made earlier with a link to a logo elsewhere keep it. Set `PUBLIC_URL` to the site's
+address before people upload, because that address is stored on the jar.
+
 ## How tips are recorded
 
 There is no indexer. Right after the wallet returns the transaction id, the jar page posts it to
@@ -99,7 +108,7 @@ The picture is `/og/<name>.png` (1200x630), and `/og/default.png` for everything
 Font License) are in `apps/api/assets/fonts`; the card draws Latin, Greek and Cyrillic, so a name
 in another script is shown as the link name. A logo is read with the same protections as the
 verification file (below) and must be a PNG, JPEG or WebP of at most 1 MB and 16 million
-pixels; otherwise the card shows initials.
+pixels; otherwise the card shows initials. An uploaded logo is read from the database.
 
 A jar that only takes Buy & burn counts its burns in the card and badge total.
 

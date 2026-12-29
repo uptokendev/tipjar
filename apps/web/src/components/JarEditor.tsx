@@ -24,10 +24,10 @@ import {
 } from "@tipjar/core";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAccount, useConnect, useDisconnect, useSignMessage } from "wagmi";
 import { useQuery } from "@tanstack/react-query";
-import { checkSlug, createChallenge, createJar, getTokenInfo, updateJar, type Proof, type PublicJar } from "../api";
+import { checkSlug, createChallenge, createJar, getTokenInfo, LOGO_MAX_BYTES, updateJar, uploadLogo, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
 import { Beer } from "./Beer";
@@ -56,6 +56,9 @@ export function JarEditor(props: Props) {
   const [slugTouched, setSlugTouched] = useState(props.mode === "edit");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [logoUrl, setLogoUrl] = useState(initial?.logoUrl ?? "");
+  const [uploading, setUploading] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const logoInput = useRef<HTMLInputElement>(null);
   const [website, setWebsite] = useState(initial?.links?.website ?? "");
   const [x, setX] = useState(initial?.links?.x ?? "");
   const [github, setGithub] = useState(initial?.links?.github ?? "");
@@ -150,6 +153,20 @@ export function JarEditor(props: Props) {
   // A signature names the wallets it was made for; after any wallet or network change it no longer counts.
   const valid = (p: SignedProof) => p.slug === slug && p.intent === intentNow;
   const proofFor = (kind: ProofKind, address: string) => proofs.find((p) => p.kind === kind && p.address === address && valid(p));
+
+  async function chooseLogo(file: File | undefined) {
+    if (!file) return;
+    setLogoError(null);
+    if (file.size > LOGO_MAX_BYTES) return setLogoError("That image is larger than 2 MB. Choose a smaller one.");
+    setUploading(true);
+    try {
+      setLogoUrl((await uploadLogo(file)).url);
+    } catch (e) {
+      setLogoError((e as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
 
   async function sign(kind: ProofKind, address: string) {
     setError(null);
@@ -316,10 +333,34 @@ export function JarEditor(props: Props) {
           <span>Short description</span>
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={280} rows={2} placeholder="What the project does, in one or two sentences." />
         </label>
-        <label className="field">
-          <span>Logo link (https)</span>
-          <input value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://…/logo.png" spellCheck={false} />
-        </label>
+        <div className="field">
+          <span>Logo</span>
+          <div className="logo-upload">
+            {logoUrl && <img className="logo" src={logoUrl} alt="Logo preview" />}
+            <button type="button" className="button secondary" disabled={uploading || !!busy} onClick={() => logoInput.current?.click()}>
+              {uploading ? "Uploading…" : logoUrl ? "Replace" : "Choose an image"}
+            </button>
+            {logoUrl && (
+              <button type="button" className="link" disabled={uploading || !!busy} onClick={() => { setLogoUrl(""); setLogoError(null); }}>
+                Remove
+              </button>
+            )}
+            <input
+              ref={logoInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              aria-label="Logo image"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = ""; // choosing the same file again must count
+                void chooseLogo(file);
+              }}
+            />
+          </div>
+          <span className="muted small">PNG, JPEG or WebP, up to 2 MB. It is cut to a square.</span>
+          {logoError && <span className="hint error">{logoError}</span>}
+        </div>
         <label className="field">
           <span>Website</span>
           <input value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://" spellCheck={false} />
@@ -526,7 +567,7 @@ export function JarEditor(props: Props) {
       )}
 
       <div className="card">
-        <button className="button primary" disabled={!!busy || (props.mode === "create" && !slugStatus?.available)} onClick={submit}>
+        <button className="button primary" disabled={!!busy || uploading || (props.mode === "create" && !slugStatus?.available)} onClick={submit}>
           {busy === "submit" ? "Saving…" : props.mode === "create" ? "Create the jar" : "Save changes"}
         </button>
         {error && <div className="hint error">{error}</div>}

@@ -5,6 +5,8 @@
  *   GET  /api/jars/:slug              public jar
  *   GET  /api/jars?token=<chain>:<address>     jars for this coin (their coin or Buy & burn token)
  *   GET  /api/slugs/:slug             is this name free?
+ *   POST /api/logos                   upload a jar logo: the image file is the request body
+ *   GET  /logos/:hash.png             an uploaded logo
  *   POST /api/challenges              message to sign for one wallet, one action, one jar
  *   POST /api/jars                    create a jar: every wallet on it must be proven
  *   PUT  /api/jars/:slug              change a jar: signed by a wallet already on it,
@@ -65,12 +67,14 @@ import { cors } from "hono/cors";
 import type { Config } from "./config.js";
 import type { Db, Queryable } from "./db.js";
 import { ProofError, verifyEvmProof, verifySolanaProof, type EvmVerifier } from "./proofs.js";
+import { LogoError, makeLogo, ownLogoId, UPLOAD_MAX_BYTES } from "./logo.js";
 import { RateLimiter } from "./ratelimit.js";
 import { createRpcProxy, rpcCallCount, RpcProxyError, type RpcProxy } from "./rpcproxy.js";
 import { createShare, raised, type ShareService } from "./share.js";
 import {
   getChallenges,
   getJar,
+  getLogo,
   insertChallenge,
   insertJar,
   insertProof,
@@ -79,7 +83,10 @@ import {
   rowToJar,
   rowToPublicJar,
   jarsByCoin,
+  releaseLogo,
+  saveLogo,
   updateJar,
+  useLogo,
   type ChallengeRow,
   type JarRow,
 } from "./store.js";
@@ -168,7 +175,7 @@ export function createApp(deps: AppDeps) {
   const now = deps.now ?? (() => new Date());
   const limiter = deps.limiter ?? new RateLimiter();
   const rpcProxy = deps.rpcProxy ?? createRpcProxy({ network: config.network, overrides: config.rpcOverrides });
-  const share = deps.share ?? createShare({ db, tips, verifications, publicUrl: config.publicUrl, now });
+  const share = deps.share ?? createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now });
   const app = new Hono();
 
   app.use(
@@ -180,7 +187,8 @@ export function createApp(deps: AppDeps) {
       maxAge: 600,
     }),
   );
-  app.use("/api/*", bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ error: "Request too large" }, 413) }));
+  const smallBody = bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ error: "Request too large" }, 413) });
+  app.use("/api/*", (c, next) => (c.req.path === "/api/logos" ? next() : smallBody(c, next))); // /api/logos has its own cap
 
   const clientIp = (c: Context) => {
     let ip: string | undefined;
@@ -201,6 +209,7 @@ export function createApp(deps: AppDeps) {
   app.onError((err, c) => {
     if (err instanceof ApiError) return c.json({ error: err.message }, err.status);
     if (err instanceof RpcProxyError) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: err.message } }, err.status);
+    if (err instanceof LogoError) return c.json({ error: err.message }, err.status);
     if (err instanceof TipBusyError) return c.json({ error: err.message }, 503);
     if (
       err instanceof JarError ||
@@ -292,6 +301,33 @@ export function createApp(deps: AppDeps) {
     const taken = await getJar(db, slug);
     return c.json(taken ? { available: false, reason: "That name is taken" } : { available: true });
   });
+
+  // The request body is the image file itself; its content-type is ignored (the bytes decide).
+  // Who is asking is checked before any of it is read.
+  app.post(
+    "/api/logos",
+    async (c, next) => {
+      const origin = c.req.header("origin");
+      if (!origin || !config.webOrigins.includes(origin)) throw new ApiError(403, "Unknown site");
+      limit(c, "logo", 20, 10 * 60_000);
+      if (!limiter.take("logo-all", 2000, 60 * 60_000)) throw new ApiError(503, "The site is busy. Try again in a while.");
+      await next();
+    },
+    bodyLimit({ maxSize: UPLOAD_MAX_BYTES, onError: (c) => c.json({ error: "The image is larger than 2 MB" }, 413) }),
+    async (c) => {
+      const { id, png } = await makeLogo(Buffer.from(await c.req.arrayBuffer()));
+      await saveLogo(db, id, png, now());
+      return c.json({ id, url: `${config.publicUrl}/logos/${id}.png` }, 201);
+    },
+  );
+
+  const logoOrigins = [config.publicUrl, ...config.webOrigins];
+  const logoId = (url: string | null | undefined) => (url ? ownLogoId(url, logoOrigins) : null);
+  /** In the jar's write transaction: a link to a logo here must name one that exists, and keeps it. */
+  async function keepLogo(q: Queryable, url: string | undefined) {
+    const id = logoId(url);
+    if (id !== null && (id === "" || !(await useLogo(q, id)))) throw new ApiError(400, "That logo is not on this site any more. Upload it again.");
+  }
 
   app.post("/api/challenges", async (c) => {
     limit(c, "challenge", 30, 10 * 60_000);
@@ -430,6 +466,7 @@ export function createApp(deps: AppDeps) {
     const row = await db
       .tx(async (q) => {
         await consumeChallenges(q, proofs);
+        await keepLogo(q, jar.logoUrl);
         const created = await insertJar(q, jar, now());
         await saveProofs(q, created.id, proofs);
         return created;
@@ -505,9 +542,12 @@ export function createApp(deps: AppDeps) {
       // For a smart-contract wallet, another chain can mean another owner: warn like a new wallet.
       const walletsChanged = addressesChanged || coinChanged || (chainsChanged && contractWallet);
       await consumeChallenges(q, proofs);
+      await keepLogo(q, jar.logoUrl);
       const updated = await updateJar(q, current.id, current.version, jar, now(), walletsChanged);
       if (!updated) throw new ApiError(409, "This jar changed while you were editing. Reload and try again.");
       await saveProofs(q, current.id, proofs);
+      const oldLogo = logoId(current.logo_url);
+      if (oldLogo && current.logo_url !== updated.logo_url) await releaseLogo(q, oldLogo);
       return updated;
     });
     // New wallets or links lose the badge until the files are read again: do that now.
@@ -635,6 +675,17 @@ export function createApp(deps: AppDeps) {
     c.header("cache-control", "public, max-age=300");
     return c.body(badgeSvg(total.count > 0 ? `${compactUsd(total.usdCents)} from ${total.count}` : "buy one"));
   });
+
+  app.get("/logos/:file{[0-9a-f]{64}\\.png}", async (c) => {
+    limit(c, "logos", 1200, 60_000);
+    c.header("x-content-type-options", "nosniff");
+    const png = await getLogo(db, c.req.param("file").slice(0, -4));
+    if (!png) return c.json({ error: "Not found" }, 404);
+    c.header("content-type", "image/png");
+    c.header("cache-control", "public, max-age=31536000, immutable");
+    return c.body(new Uint8Array(png));
+  });
+  app.get("/logos/*", (c) => c.json({ error: "Not found" }, 404));
 
   app.get("/og/:file", async (c) => {
     limit(c, "og", 240, 60_000);

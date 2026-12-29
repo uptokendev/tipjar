@@ -110,8 +110,9 @@ describe("link preview tags", () => {
     await makeJar();
     const app = await web();
     for (const path of ["/", "/nobody", "/new", "/my-project/edit"]) {
-      expect(await (await app.request(path)).text(), path).toBe(INDEX);
+      expect(await (await app.request(path)).text(), path).toBe(INDEX.replace('content="/og/default.png"', 'content="https://beer.memewar.zone/og/default.png"'));
     }
+    expect(await (await app.request("/og")).text()).toContain('content="https://beer.memewar.zone/og/default.png"');
     const plain = await web("<!doctype html><title>Plain</title>");
     expect(await (await plain.request("/my-project")).text()).toBe("<!doctype html><title>Plain</title>");
   });

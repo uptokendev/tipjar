@@ -32,6 +32,7 @@ import { friendlyError } from "../send/errors";
 import { sendEvmTip, type SendStatus } from "../send/evm";
 import { sendSolanaTip } from "../send/solana";
 import { Beer, PRESET_MUGS } from "./Beer";
+import { HostBeer } from "./HostBeer";
 import { aDollars, dollars } from "./TipFeed";
 
 /** Default chain: the cheapest network fee first. */
@@ -207,6 +208,7 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
         <button className="button secondary" onClick={() => setPhase({ kind: "idle" })}>
           Buy another beer
         </button>
+        <HostBeer current={jar.slug} />
       </div>
     );
   }

@@ -246,3 +246,5 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--in
 .embed .main { padding-top: 1rem; }
 .embed .footer { justify-content: center; text-align: center; padding-bottom: 1rem; }
 .embed .footer span + span { display: none; }
+.host-beer { margin-top: 0.5rem; padding: 0.9rem 1rem; border-radius: 16px; background: var(--amber-light); display: flex; flex-direction: column; gap: 0.6rem; align-items: center; text-align: center; }
+.host-beer p { margin: 0; font-size: 0.9375rem; }

@@ -1,4 +1,4 @@
-import { CHAINS, EVM_CHAIN_KEYS, networkInfo, rpcUrl, type ChainKey, type Network } from "@tipjar/core";
+import { CHAINS, EVM_CHAIN_KEYS, SLUG_RE, networkInfo, rpcUrl, type ChainKey, type Network } from "@tipjar/core";
 import { defineChain, type Chain } from "viem";
 import { createConfig, http, type Config } from "wagmi";
 import { API_URL } from "./api";
@@ -54,3 +54,12 @@ export const wagmiConfig: Config = createConfig({
 });
 
 export const REPO_URL = "https://github.com/uptokendev/tipjar";
+
+/**
+ * The jar of whoever runs this site (ours: VITE_HOST_JAR=memewarzone, VITE_HOST_NAME=MemeWarzone).
+ * Set, the thank-you screen and the footer offer a beer for the site too. Unset, nothing shows.
+ */
+const hostSlug = ((import.meta.env.VITE_HOST_JAR as string | undefined) ?? "").trim().toLowerCase();
+export const HOST_JAR: { slug: string; name: string } | null = SLUG_RE.test(hostSlug)
+  ? { slug: hostSlug, name: ((import.meta.env.VITE_HOST_NAME as string | undefined) ?? "").trim().slice(0, 40) || hostSlug }
+  : null;

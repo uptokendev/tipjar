@@ -37,6 +37,7 @@ import { isFresh, quoteEvmBurn, quoteSolanaBurn, sendEvmBurn, sendSolanaBurn } f
 import { friendlyError } from "../send/errors";
 import type { SendStatus } from "../send/evm";
 import { Beer, PRESET_MUGS } from "./Beer";
+import { HostBeer } from "./HostBeer";
 import { compactUnits, dollars } from "./TipFeed";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -206,6 +207,7 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
         <button className="button secondary" onClick={() => setPhase({ kind: "idle" })}>
           Burn more
         </button>
+        <HostBeer current={slug} />
       </div>
     );
   }

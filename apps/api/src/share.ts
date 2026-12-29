@@ -154,6 +154,8 @@ export function createShare(deps: ShareDeps): ShareService {
 
   return {
     async page(path, html) {
+      // The generic card: link previews need a full address, the page ships a relative one.
+      html = html.split('content="/og/default.png"').join(`content="${publicUrl}/og/default.png"`);
       const match = /^\/([^/]+)(?:\/share)?\/?$/.exec(path);
       const start = html.indexOf(META_START);
       const end = html.indexOf(META_END, start + META_START.length);

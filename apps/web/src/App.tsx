@@ -5,7 +5,7 @@ import { getJar } from "./api";
 import { Beer } from "./components/Beer";
 import { JarEditor } from "./components/JarEditor";
 import { ShareJar } from "./components/ShareJar";
-import { NETWORK, REPO_URL } from "./config";
+import { NETWORK, HOST_JAR, REPO_URL } from "./config";
 import { previewJar } from "./jars";
 import { Home } from "./pages/Home";
 import { JarPage } from "./pages/JarPage";
@@ -99,6 +99,12 @@ export function App() {
         <span>Beers go straight from your wallet to the project's wallet. This site never holds money.</span>
         <span>
           <a href={REPO_URL} target="_blank" rel="noreferrer">Open source</a> · by MemeWarzone
+          {HOST_JAR && (
+            <>
+              {" · "}
+              <a href={`/${HOST_JAR.slug}`}>Buy {HOST_JAR.name} a beer</a>
+            </>
+          )}
         </span>
       </footer>
     </div>

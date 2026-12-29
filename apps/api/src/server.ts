@@ -18,9 +18,25 @@ if (config.network === "mainnet" && !config.trustProxy) {
   // Behind a proxy (Coolify, Traefik, nginx) every visitor then looks like the proxy: one shared limit.
   console.warn("TRUST_PROXY is not 1: rate limits see the proxy's address, not the visitor's. Set TRUST_PROXY=1 behind a reverse proxy.");
 }
+// Where we connect, never the password.
+const dbTarget = (() => {
+  try {
+    const u = new URL(databaseUrl);
+    return `${u.hostname}:${u.port || "5432"}${u.pathname}`;
+  } catch {
+    return "(DATABASE_URL is not a valid URL)";
+  }
+})();
+console.log(`network ${config.network}, connecting to the database at ${dbTarget}`);
 const db = pgDb(databaseUrl);
-const applied = await migrate(db);
-if (applied.length) console.log(`migrations applied: ${applied.join(", ")}`);
+let applied: string[];
+try {
+  applied = await migrate(db);
+} catch (e) {
+  console.error(`Could not use the database at ${dbTarget}: ${(e as Error).message}. Check DATABASE_URL (use the database's internal URL) and that the database is running.`);
+  process.exit(1);
+}
+console.log(applied.length ? `database ready, migrations applied: ${applied.join(", ")}` : "database ready");
 
 const tokens = createTokenInfo({ network: config.network, overrides: config.rpcOverrides });
 const tips = createTipService({

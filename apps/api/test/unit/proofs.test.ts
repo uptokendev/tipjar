@@ -10,7 +10,7 @@ describe("Solana proofs", () => {
     identity[0] = 1;
     const address = new PublicKey(identity).toBase58();
     const sig = Buffer.concat([Buffer.from(identity), Buffer.alloc(32)]).toString("base64");
-    expect(() => verifySolanaProof({ address, message: "anything at all", signature: sig })).toThrow(/cannot receive tips/);
+    expect(() => verifySolanaProof({ address, message: "anything at all", signature: sig })).toThrow(/cannot receive beers/);
   });
 
   it("refuses a wrong-length signature", () => {

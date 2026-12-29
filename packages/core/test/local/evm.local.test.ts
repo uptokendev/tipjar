@@ -168,11 +168,11 @@ describe("reading a tip back from chain (what the API records)", () => {
 
   it("refuses a tip to another wallet, an unlisted token, and the jar tipping itself", async () => {
     const toOther = await sendTip(tokens.StdToken!, 1_000_000n, OTHER);
-    expect(await check(toOther.receipt.transactionHash)).toMatchObject({ status: "rejected", reason: "This transaction is not a tip to this jar" });
+    expect(await check(toOther.receipt.transactionHash)).toMatchObject({ status: "rejected", reason: "This transaction is not a beer for this jar" });
     const unlisted = await sendTip(tokens.StdToken!, 1_000_000n);
     expect(await check(unlisted.receipt.transactionHash, { assets: [nativeAsset("base")] })).toMatchObject({ status: "rejected" });
     const self = await sendTip(nativeAsset("ethereum"), 1_000n, OTHER);
-    expect(await check(self.receipt.transactionHash, { recipient: TIPPER.address })).toMatchObject({ status: "rejected", reason: "A wallet cannot tip itself" });
+    expect(await check(self.receipt.transactionHash, { recipient: TIPPER.address })).toMatchObject({ status: "rejected", reason: "A wallet cannot buy itself a beer" });
   });
 
   it("a token with Transfer events, also when it comes through a contract (smart wallet, router)", async () => {
@@ -192,7 +192,7 @@ describe("reading a tip back from chain (what the API records)", () => {
     const data = encodeFunctionData({ abi: parseAbi(["function roundTrip(address,uint256)"]), functionName: "roundTrip", args: [RECIPIENT, 1_000_000_000n] });
     const hash = await wallet.sendTransaction({ account: TIPPER, chain: foundry, to: t.address, data });
     await pub.waitForTransactionReceipt({ hash });
-    expect(await check(hash)).toMatchObject({ status: "rejected", reason: "This transaction is not a tip to this jar" });
+    expect(await check(hash)).toMatchObject({ status: "rejected", reason: "This transaction is not a beer for this jar" });
   });
 
   it("a reverted transfer is refused", async () => {

@@ -113,9 +113,9 @@ describe("record a tip", () => {
 
   it("passes on what the chain says is wrong", async () => {
     await makeJar();
-    s.chainTx.set(`base:${HASH(6)}`, { status: "rejected", reason: "This transaction is not a tip to this jar" });
+    s.chainTx.set(`base:${HASH(6)}`, { status: "rejected", reason: "This transaction is not a beer for this jar" });
     const res = await claim({ tx: HASH(6) });
-    expect(res.body).toMatchObject({ status: "rejected", reason: "This transaction is not a tip to this jar" });
+    expect(res.body).toMatchObject({ status: "rejected", reason: "This transaction is not a beer for this jar" });
     // Rejected for good: a later claim does not read the chain again.
     s.chainTx.set(`base:${HASH(6)}`, confirmed());
     s.clock.advance(5_000);

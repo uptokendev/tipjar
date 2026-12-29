@@ -42,7 +42,7 @@ const SOLANA_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 export class TipHashError extends Error {}
 
 const TRANSFER_TOPIC = keccak256(toBytes("Transfer(address,address,uint256)"));
-const NOT_A_TIP = { status: "rejected", reason: "This transaction is not a tip to this jar" } as const;
+const NOT_A_TIP = { status: "rejected", reason: "This transaction is not a beer for this jar" } as const;
 const TWO_COINS = { status: "rejected", reason: "This transaction pays the jar in more than one coin" } as const;
 
 /** Canonical form of a transaction id: EVM lowercase hex, Solana base58 as given. */
@@ -95,7 +95,7 @@ export async function checkEvmTip(args: {
   if (latest - receipt.blockNumber + 1n < need) return { status: "pending", reason: "Waiting for confirmations" };
 
   const txFrom = getAddress(tx.from);
-  if (txFrom === recipient) return { status: "rejected", reason: "A wallet cannot tip itself" };
+  if (txFrom === recipient) return { status: "rejected", reason: "A wallet cannot buy itself a beer" };
 
   // Native coin: only a top-level value transfer (internal transfers are not in the receipt).
   const paid: { asset: Asset; amount: bigint; from: string }[] = [];
@@ -157,7 +157,7 @@ export async function checkSolanaTip(args: {
 
   const keys = tx.transaction.message.accountKeys;
   const from = keys[0]!.pubkey.toBase58();
-  if (from === recipient.toBase58()) return { status: "rejected", reason: "A wallet cannot tip itself" };
+  if (from === recipient.toBase58()) return { status: "rejected", reason: "A wallet cannot buy itself a beer" };
   // A transaction the jar wallet signed can move money in and straight back out.
   if (keys.some((k) => k.signer && k.pubkey.equals(recipient))) return { status: "rejected", reason: "The jar wallet signed this transaction" };
 

@@ -42,9 +42,9 @@ export async function sendSolanaTip(args: {
 
   if (asset.kind === "native") {
     if (!rec.exists && amount < SOL_RENT_EXEMPT_MIN_LAMPORTS) {
-      throw new TipCheckError(`This project wallet is new on Solana, so the first SOL tip must be at least ${show(SOL_RENT_EXEMPT_MIN_LAMPORTS)} SOL. Pick a larger amount or pay with USDC.`);
+      throw new TipCheckError(`This project wallet is new on Solana, so the first beer paid in SOL must be at least ${show(SOL_RENT_EXEMPT_MIN_LAMPORTS)} SOL. Pick a larger amount or pay with USDC.`);
     }
-    if (sol < amount + FEE_HEADROOM) throw new TipCheckError(`This wallet has ${show(sol)} SOL. The tip needs ${show(amount)} SOL plus the network fee.`);
+    if (sol < amount + FEE_HEADROOM) throw new TipCheckError(`This wallet has ${show(sol)} SOL. The beer needs ${show(amount)} SOL plus the network fee.`);
   } else if (asset.kind === "spl") {
     const accounts = solanaTokenAccounts(asset, from, recipient);
     const [fromBal, toAcc] = await Promise.all([
@@ -52,7 +52,7 @@ export async function sendSolanaTip(args: {
       connection.getAccountInfo(accounts.to, "confirmed"),
     ]);
     if (fromBal < amount) {
-      throw new TipCheckError(`This wallet has ${formatUnits(fromBal, asset.decimals)} ${asset.symbol}. The tip needs ${formatUnits(amount, asset.decimals)}.`);
+      throw new TipCheckError(`This wallet has ${formatUnits(fromBal, asset.decimals)} ${asset.symbol}. The beer needs ${formatUnits(amount, asset.decimals)}.`);
     }
     const rent = toAcc ? 0n : TOKEN_ACCOUNT_RENT_LAMPORTS;
     if (sol < rent + FEE_HEADROOM) {

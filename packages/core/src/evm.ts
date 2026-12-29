@@ -74,7 +74,7 @@ export function evmTransferTx(args: {
   const { chainId, asset, amount } = args;
   if (amount <= 0n) throw new EvmTipError("Amount must be above zero");
   const recipient = normalizeEvmAddress(args.recipient);
-  if (args.from && getAddress(args.from) === recipient) throw new EvmTipError("You cannot tip your own wallet");
+  if (args.from && getAddress(args.from) === recipient) throw new EvmTipError("You cannot buy your own wallet a beer");
 
   if (asset.kind === "native") {
     return { chainId, to: recipient, value: amount, data: "0x" };

@@ -81,7 +81,7 @@ describe("tips on a local Base Sepolia", () => {
     const other = evmTransferTx({ chainId: 84532, asset: usdc, recipient: "0x3333333333333333333333333333333333333333", amount: 5_000_000n });
     const h2 = await wallet.sendTransaction({ account: TIPPER, chain: baseSepolia, to: other.to, data: other.data, gas: 100_000n });
     await pub.waitForTransactionReceipt({ hash: h2, pollingInterval: 200 });
-    expect((await s.call("POST", "/api/tips", { slug: "local-jar", chain: "base", tx: h2 })).body).toMatchObject({ status: "rejected", reason: "This transaction is not a tip to this jar" });
+    expect((await s.call("POST", "/api/tips", { slug: "local-jar", chain: "base", tx: h2 })).body).toMatchObject({ status: "rejected", reason: "This transaction is not a beer for this jar" });
 
     const feed = (await s.call("GET", "/api/jars/local-jar/tips")).body;
     expect(feed.total).toEqual({ usdCents: 800, count: 2 });

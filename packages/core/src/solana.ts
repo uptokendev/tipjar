@@ -46,7 +46,7 @@ export function parseSolanaAddress(input: string): PublicKey {
     throw new SolanaTipError("That is not a valid Solana address");
   }
   if (key.equals(PublicKey.default) || key.equals(SystemProgram.programId)) {
-    throw new SolanaTipError("That address cannot receive tips");
+    throw new SolanaTipError("That address cannot receive beers");
   }
   return key;
 }
@@ -78,7 +78,7 @@ export function solanaTransferInstructions(args: {
   if (amount <= 0n) throw new SolanaTipError("Amount must be above zero");
   const from = parseSolanaAddress(args.from);
   const to = parseSolanaAddress(args.to);
-  if (from.equals(to)) throw new SolanaTipError("You cannot tip your own wallet");
+  if (from.equals(to)) throw new SolanaTipError("You cannot buy your own wallet a beer");
 
   if (asset.kind === "native") {
     return [SystemProgram.transfer({ fromPubkey: from, toPubkey: to, lamports: amount })];

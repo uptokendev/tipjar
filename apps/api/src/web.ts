@@ -3,11 +3,14 @@
  * the whole site. Files under /assets/ have content hashes in their names and are cached for
  * a year; everything else is revalidated. Any other page path gets index.html (the app
  * routes in the browser). Pages may not be framed: the jar page asks wallets to sign.
+ * With `share`, a jar's page gets its own title and preview tags (link previews do not run
+ * the app, so they must be in the HTML).
  */
 
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import type { Hono } from "hono";
+import type { ShareService } from "./share.js";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -33,16 +36,23 @@ const PAGE_HEADERS = {
   "referrer-policy": "strict-origin-when-cross-origin",
 };
 
-export async function serveWeb(app: Hono, dir: string) {
+export async function serveWeb(app: Hono, dir: string, share?: ShareService) {
   const root = resolve(dir);
-  const index = await readFile(join(root, "index.html"));
+  const index = await readFile(join(root, "index.html"), "utf8");
 
-  const page = () =>
-    new Response(index, { headers: { ...PAGE_HEADERS, "content-type": TYPES[".html"]!, "cache-control": "no-cache" } });
+  const page = async (path: string) => {
+    let html = index;
+    try {
+      if (share) html = await share.page(path, index);
+    } catch (e) {
+      console.error("link preview tags", e); // the page itself must still load
+    }
+    return new Response(html, { headers: { ...PAGE_HEADERS, "content-type": TYPES[".html"]!, "cache-control": "no-cache" } });
+  };
 
   app.get("*", async (c) => {
     const path = c.req.path;
-    if (path.startsWith("/api/") || path.startsWith("/badge/")) return c.json({ error: "Not found" }, 404);
+    if (path.startsWith("/api/") || path.startsWith("/badge/") || path.startsWith("/og/")) return c.json({ error: "Not found" }, 404);
     let rel: string;
     try {
       rel = decodeURIComponent(path);
@@ -68,6 +78,6 @@ export async function serveWeb(app: Hono, dir: string) {
       // A missing file is a 404, not the app: a broken script tag should fail loudly.
       if (extname(file)) return c.json({ error: "Not found" }, 404);
     }
-    return page();
+    return page(rel);
   });
 }

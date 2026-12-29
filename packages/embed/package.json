@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A tip button for any website: one script tag, opens the jar in a small window.",
+  "description": "A Buy me a beer button for any website: one script tag, opens the jar in a small window.",
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json"

@@ -384,11 +384,11 @@ describe("badge", () => {
     await makeJar();
     let res = await s.app.request("/badge/my-project.svg");
     expect(res.headers.get("content-type")).toContain("image/svg+xml");
-    expect(await res.text()).toContain(">send a tip<");
+    expect(await res.text()).toContain(">buy one<");
     s.chainTx.set(`base:${HASH(40)}`, confirmed({ amount: 1_250_000_000n }));
     await claim({ tx: HASH(40) });
     res = await s.app.request("/badge/my-project.svg");
-    expect(await res.text()).toContain(">$1.2k tipped<");
+    expect(await res.text()).toContain(">$1.2k from 1<");
     const missing = await s.app.request("/badge/nobody.svg");
     expect(missing.status).toBe(404);
     expect(await missing.text()).toContain("not found");

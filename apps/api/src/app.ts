@@ -16,6 +16,7 @@
  *   POST /api/jars/:slug/verification          read the tipjar.json files again now
  *   GET  /api/tokens/:chain/:address           a Buy & burn token: symbol, decimals, honeypot check
  *   GET  /badge/:slug.svg             README badge
+ *   GET  /og/:slug.png                link preview picture (default.png: the generic one)
  *
  * Money never passes through here. The worst a bug could do is point a jar at the
  * wrong wallet, so every rule below is about who may set a receiving address.
@@ -61,6 +62,7 @@ import type { Db, Queryable } from "./db.js";
 import { ProofError, verifyEvmProof, verifySolanaProof, type EvmVerifier } from "./proofs.js";
 import { RateLimiter } from "./ratelimit.js";
 import { createRpcProxy, RpcProxyError, type RpcProxy } from "./rpcproxy.js";
+import { createShare, raised, type ShareService } from "./share.js";
 import {
   getChallenges,
   getJar,
@@ -95,6 +97,8 @@ export interface AppDeps {
   limiter?: RateLimiter;
   /** RPC for the browser; defaults to the instance's own providers. */
   rpcProxy?: RpcProxy;
+  /** Link previews; pass the same one to serveWeb so pages and pictures agree. */
+  share?: ShareService;
 }
 
 interface ProofInput {
@@ -156,6 +160,7 @@ export function createApp(deps: AppDeps) {
   const now = deps.now ?? (() => new Date());
   const limiter = deps.limiter ?? new RateLimiter();
   const rpcProxy = deps.rpcProxy ?? createRpcProxy({ network: config.network, overrides: config.rpcOverrides });
+  const share = deps.share ?? createShare({ db, tips, verifications, publicUrl: config.publicUrl, now });
   const app = new Hono();
 
   app.use(
@@ -577,11 +582,23 @@ export function createApp(deps: AppDeps) {
     c.header("x-content-type-options", "nosniff");
     if (!row) {
       c.header("cache-control", "public, max-age=60");
-      return c.body(badgeSvg("tip jar", "not found", "#9f9f9f"), 404);
+      return c.body(badgeSvg("not found", { found: false }), 404);
     }
-    const total = await tips.totals(row.id);
+    const total = await raised(tips, row);
     c.header("cache-control", "public, max-age=300");
-    return c.body(badgeSvg("tip", total.usdCents > 0 ? `${compactUsd(total.usdCents)} tipped` : "send a tip"));
+    return c.body(badgeSvg(total.count > 0 ? `${compactUsd(total.usdCents)} from ${total.count}` : "buy one"));
+  });
+
+  app.get("/og/:file", async (c) => {
+    limit(c, "og", 240, 60_000);
+    const file = c.req.param("file").toLowerCase();
+    const slug = file.endsWith(".png") ? file.slice(0, -4) : "";
+    const jar = slug && slug !== "default" ? await share.jarPng(slug) : null;
+    const found = jar !== null || slug === "default";
+    c.header("content-type", "image/png");
+    c.header("x-content-type-options", "nosniff");
+    c.header("cache-control", found ? "public, max-age=300" : "public, max-age=60");
+    return c.body(jar ?? (await share.defaultPng()), found ? 200 : 404);
   });
 
   return app;

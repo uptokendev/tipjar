@@ -8,6 +8,7 @@ import { safeFetch } from "./safefetch.js";
 import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
 import { serveWeb } from "./web.js";
+import { createShare } from "./share.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is not set");
@@ -31,7 +32,8 @@ const tips = createTipService({
   now: () => new Date(),
 });
 const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date() });
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens });
+const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
+const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
 // Claims whose tab was closed before the chain confirmed them.
 let rechecking = false;
 const recheck = setInterval(() => {
@@ -54,7 +56,7 @@ const reverify = setInterval(() => {
 }, 60_000);
 // WEB_DIST: the built web app (apps/web/dist). Set, the API serves the whole site from one origin.
 if (process.env.WEB_DIST) {
-  await serveWeb(app, process.env.WEB_DIST);
+  await serveWeb(app, process.env.WEB_DIST, share);
   console.log(`serving the web app from ${process.env.WEB_DIST}`);
 }
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {

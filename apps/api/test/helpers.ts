@@ -12,6 +12,8 @@ import type { EvmVerifier } from "../src/proofs.js";
 import { RateLimiter } from "../src/ratelimit.js";
 import { createTipService, type TipChecker } from "../src/tips.js";
 import { createRpcProxy } from "../src/rpcproxy.js";
+import { createShare } from "../src/share.js";
+import type { LogoFetcher } from "../src/logo.js";
 import type { FetchedFile } from "../src/safefetch.js";
 import { createVerificationService, type FileFetcher } from "../src/verifications.js";
 
@@ -35,7 +37,7 @@ export function solanaSigner(): Signer {
   };
 }
 
-export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher } = {}) {
+export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher; fetchLogo?: LogoFetcher } = {}) {
   // TEST_DATABASE_URL runs the same tests on a real Postgres with the production driver.
   // The schema is wiped first, so point it only at a throwaway database.
   let db: Db;
@@ -50,7 +52,7 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
   let t = opts.start ?? new Date("2026-12-28T12:00:00.000Z");
   const clock = { now: () => t, advance: (ms: number) => (t = new Date(t.getTime() + ms)) };
   const onChainCalls: EvmChainKey[] = [];
-  const config: Config = { network: "testnet", webOrigins: [ORIGIN], port: 0, trustProxy: false, rpcOverrides: {}, priceRpc: "", ...opts.config };
+  const config: Config = { network: "testnet", webOrigins: [ORIGIN], publicUrl: "https://beer.memewar.zone", port: 0, trustProxy: false, rpcOverrides: {}, priceRpc: "", ...opts.config };
   // Fake chain: tests put what the chain "says" about a transaction here.
   const chainTx = new Map<string, TipCheck | (() => TipCheck)>();
   // Buy & burns the fake chain knows, by `${chain}:${hash}`.
@@ -119,7 +121,9 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x2a" }));
     }) as unknown as typeof fetch,
   });
+  const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, now: clock.now, fetchLogo: opts.fetchLogo });
   const app = createApp({
+    share,
     rpcProxy,
     tips,
     verifications,
@@ -153,7 +157,7 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
     return { nonce: ch.body.nonce as string, signature: await signer.sign(ch.body.message), message: ch.body.message as string };
   }
 
-  return { db, app, call, prove, clock, onChainCalls, tips, chainTx, checks, price, verifications, web, fetched, chainBurn, tokenInfo, burnWorth, rpcForwarded, close: async () => {
+  return { db, app, share, call, prove, clock, onChainCalls, tips, chainTx, checks, price, verifications, web, fetched, chainBurn, tokenInfo, burnWorth, rpcForwarded, close: async () => {
     await verifications.settled(); // background checks after create/edit
     await db.close();
   } };

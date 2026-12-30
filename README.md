@@ -221,20 +221,27 @@ without `https://`, `www.` or `mobile.`). An X Community, a single post, a searc
 link, a bare `@name` or two different accounts in one source name no account. Beers stay closed
 and the jar page says why.
 
-If the metadata cannot be read, nothing opens. The DexScreener answer is not used in its place.
-The metadata link must be `https`, `ipfs://` or `ar://` (`ar://` is read through arweave.net). Each read
-must answer within 5 seconds with at most 64 KB, from a public address.
+**Reading the metadata file.** The link must be `https`, `ipfs://` or `ar://` (`ar://` is read
+through arweave.net). Each read gets 5 seconds and 64 KB, over `https` from public addresses
+only. A redirect may only stay on the same host or its `www.` twin, go from arweave.net to its
+own subdomains, or go from one of the gateways below to `<cidv1>.ipfs.<that gateway>`.
 
-A file on IPFS (`ipfs://<cid>`, `https://<host>/ipfs/<cid>` or `https://<cid>.ipfs.<host>`) has
-fallbacks. An `https` link is read as written first. An `ipfs://` link starts at
-ipfs.filebase.io. If a read fails, the same CID and path are tried on the other gateways, in this
-order: ipfs.filebase.io, 4everland.io, gateway.pinata.cloud, ipfs.io. At most 3 reads and 12
-seconds in total. If none works, beers stay closed, and DexScreener is not used instead.
+A link to a valid IPFS CID (`ipfs://<cid>[/path]`, `https://<any host>/ipfs/<cid>[/path]` or
+`https://<cidv1>.ipfs.<host>[/path]`) has fallbacks. An `https` link is read as written first, an
+`ipfs://` link starts at ipfs.filebase.io. A read fails on no answer, a timeout, any status but
+200, or a body that is not a JSON object. Then the same CID and path are tried on
+ipfs.filebase.io, 4everland.io, gateway.pinata.cloud and ipfs.io, in that order, skipping the
+host already tried. At most 3 reads, 12 seconds together.
+
+If no read works, beers stay closed and DexScreener is not asked.
 
 **What the X account holder sees before signing in:** a confirm screen with the coin's network
 and address, the X account and where it was found, and every receiving wallet of the jar with
-its chains. It says: "If you are @name, these wallets will receive beers for this coin." It also
-says: "We keep your X username and X account number for this approval. Nothing is posted."
+its chains. The wallets and the jar's version come from one API answer, and the sign-in covers
+exactly those wallets. If the jar changes before X sends you back, nothing is approved and the
+page says "This jar changed after you started". The screen says: "If you are @name, these
+wallets will receive beers for this coin." It also says: "We keep your X username and X account
+number for this approval. Nothing is posted."
 
 > **Read the wallets.** Anyone can make a jar for your coin with their own wallets and send you
 > the link. If you approve it, their wallets receive the beers.
@@ -242,8 +249,14 @@ says: "We keep your X username and X account number for this approval. Nothing i
 **The sign-in:** X's own OAuth 2.0 screen (with PKCE) for the scopes `users.read tweet.read`.
 The server asks X once who signed in (`GET /2/users/me`), then revokes the token. It does not
 store the token and posts nothing. It stores and logs the account's username and numeric user
-ID. The sign-in must finish in the same browser within 10 minutes, works once, and counts only for the
-jar as the confirm screen showed it.
+ID. The sign-in must finish in the same browser within 10 minutes, works once, and counts only
+for the jar as the confirm screen showed it. It can only be started from a page on `PUBLIC_URL`.
+Other `WEB_ORIGINS` sites get 403.
+
+Each visitor gets 10 starts and 10 returns from X per 10 minutes. Each instance also makes at
+most 300 `GET /2/users/me` calls an hour, all visitors together. A call counts only once X has
+accepted the sign-in code and given a token, so made-up or expired codes do not count. Over a
+limit, the page says "Too many sign-ins right now".
 
 **After approval:**
 
@@ -260,7 +273,12 @@ jar as the confirm screen showed it.
   is moved. Ticking another EVM chain for the same key wallet does not end it.
 - The server reads the coin's X account again once a day. This makes no X API calls. A read that
   fails is retried hourly. After more than 3 days without a successful read, the approval ends.
-  A change of the coin's X account takes effect at that daily read.
+- When the coin's official X account changes, the new account can approve right away. That ends
+  the former account's approval ("the coin's X account changed"). Without a new approval, the old
+  one ends at the next daily read.
+- An approval whose X account has not been read for more than 4 days (the server was stopped, or
+  X was switched off) stops opening beers. The next daily check that reads the same account opens
+  them again. If that check cannot read it, the approval ends.
 - Once an approval has ended, for any reason, whichever account is then the coin's official X
   can approve.
 
@@ -513,6 +531,9 @@ and set `NETWORK=testnet`. The two must match.
 
 The server applies the database migrations in `apps/api/src/migrations` on every start.
 
+**Upgrading:** migration `010_x_owner.sql` also marks every beer removed before it as hidden. If
+the jar puts such a beer back, its name and message stay hidden until the jar shows them.
+
 ### Settings
 
 The server reads environment variables. It does not load a `.env` file by itself.
@@ -521,7 +542,7 @@ The server reads environment variables. It does not load a `.env` file by itself
 |---|---|---|---|
 | `DATABASE_URL` | yes | none | Postgres connection string |
 | `NETWORK` | yes on mainnet | `testnet` | `testnet` or `mainnet` |
-| `WEB_ORIGINS` | yes when hosted | `http://localhost:5173` | Comma separated addresses of the website. Other origins are refused when signing, claiming, uploading and using the RPC proxy |
+| `WEB_ORIGINS` | yes when hosted | `http://localhost:5173` | Comma separated addresses of the website. Other origins are refused when signing, claiming, uploading and using the RPC proxy. X sign-in starts from `PUBLIC_URL` only |
 | `PUBLIC_URL` | recommended | first `WEB_ORIGINS` entry | The address people use. It goes into link previews and uploaded logo links, and X returns to it |
 | `PORT` | no | `8787` | Port the server listens on (plain HTTP) |
 | `TRUST_PROXY` | behind a proxy | off | `1`: rate limits use the last `X-Forwarded-For` entry |
@@ -577,6 +598,11 @@ Set `PUBLIC_URL` before people upload logos, because the address is saved on the
 
 Run one server process. Rate limits are kept in memory.
 
+**Split deployments.** X sign-in works only when the website runs on `PUBLIC_URL` and reaches
+its API on the same host, which is the normal setup where the API serves the site. A website
+built with `VITE_API_URL` on another domain, or opened on another address than `PUBLIC_URL`,
+does not show **Prove with X**, and the jar editor does not mention X.
+
 ### RPC proxy
 
 `POST /api/rpc/<chain>` passes the page's chain reads and transaction sends to your `RPC_*`
@@ -588,9 +614,10 @@ total under your provider plan.
 
 ### Health check
 
-`GET /api/health` returns `{"ok":true,"network":"mainnet","xSignIn":false}`. `xSignIn` is `true`
-when `X_CLIENT_ID` is set. The jar editor mentions X sign-in only then. The Docker image checks
-this route every 30 seconds.
+`GET /api/health` returns `{"ok":true,"network":"mainnet","xSignIn":false,"xCallback":null}`.
+When `X_CLIENT_ID` is set, `xSignIn` is `true` and `xCallback` is
+`<PUBLIC_URL>/api/x/callback`. The website uses these to decide whether to offer X sign-in. The
+Docker image checks this route every 30 seconds.
 
 ### Set up the X app
 
@@ -614,13 +641,13 @@ names of the screens below are X's and can change.
     address the server will not start (localhost is the exception).
 12. X API access is pay per use with prepaid credits. Load credits in the developer console
     ([X pricing](https://docs.x.com/x-api/getting-started/pricing)).
-13. Restart the server. Open a closed coin jar whose coin lists an X account and check that
-    **Prove with X** appears.
+13. Restart the server. On your `PUBLIC_URL`, open a closed coin jar whose coin lists an X
+    account and check that **Prove with X** appears.
 
-You do not pick scopes in the console: the site asks for `users.read tweet.read` itself. Each
-completed sign-in reads one user (`GET /2/users/me`), also when the wrong account signed in. The
-daily recheck makes no X calls. The server completes at most 300 sign-ins an hour. Without
-`X_CLIENT_ID` the X check is off.
+You do not pick scopes in the console: the site asks for `users.read tweet.read` itself. A
+sign-in that X accepts reads one user (`GET /2/users/me`), also when the wrong account signed
+in. The daily recheck makes no X calls. Each instance makes at most 300 of these calls an hour.
+Without `X_CLIENT_ID` the X check is off.
 
 ## For developers
 
@@ -694,7 +721,7 @@ header from `WEB_ORIGINS`.
 
 | Method and path | Purpose | Limit |
 |---|---|---|
-| `GET /api/health` | `ok`, `network` and `xSignIn` | none |
+| `GET /api/health` | `ok`, `network`, `xSignIn` and `xCallback` | none |
 | `GET /api/jars/:slug` | one jar | read |
 | `GET /api/jars?token=<chain>:<address>` | jars for a coin, at most 20: the registry's owner first, then the X-approved jar, then newest | read |
 | `GET /api/slugs/:slug` | is this link name free | read |
@@ -711,8 +738,8 @@ header from `WEB_ORIGINS`.
 | `POST /api/jars/:slug/verification` | read the files again (site only) | 10 / 10 min, once per 30 s per jar |
 | `GET /api/tokens/:chain/:address` | symbol, decimals and token check | read |
 | `GET /api/jars/:slug/x` | the coin's X account and this jar's approval | read |
-| `POST /api/x/start` | begin Sign in with X, form post (site only) | 10 / 10 min |
-| `GET /api/x/callback` | X returns here | 10 / 10 min, 300 X sign-ins / hour in total |
+| `POST /api/x/start` | begin Sign in with X, form post (from `PUBLIC_URL` only) | 10 / 10 min |
+| `GET /api/x/callback` | X returns here | 10 / 10 min, 300 `users/me` calls / hour in total |
 | `POST /api/rpc/:chain` | RPC proxy (site only) | 300 calls / min, `RPC_PROXY_PER_MINUTE` in total |
 | `GET /badge/:slug.svg` | README badge | read |
 | `GET /og/:slug.png` | link preview picture (`default.png` is the generic one) | 240 / min |

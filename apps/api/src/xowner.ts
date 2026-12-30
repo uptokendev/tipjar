@@ -9,7 +9,8 @@
  * completes it. The confirm screen named the jar's receiving wallets, and the sign-in is bound to
  * the jar's version at that moment, so an approval always covers exactly the wallets shown.
  *
- * Results go back to the jar page as ?x=<result>: approved, wrong (&as=<who signed in>), none
+ * Results go back to the jar page as ?x=<result>: approved, taken (another X account, by X user
+ * id, holds a live approval for the coin: saveApproval), wrong (&as=<who signed in>), none
  * (&why=<reason>), failed (the coin's X could not be read), cancelled, no_cookie (another
  * browser), expired, invalid, used, changed (the jar changed meanwhile), x_error (X did not
  * answer), busy. The page reads the coin's X from the API, never from the link.
@@ -40,7 +41,7 @@ import {
 } from "./xauth.js";
 import { sameHandle } from "./xhandle.js";
 
-export type XResult = "approved" | "wrong" | "none" | "failed" | "cancelled" | "no_cookie" | "expired" | "invalid" | "used" | "changed" | "x_error" | "busy";
+export type XResult = "approved" | "taken" | "wrong" | "none" | "failed" | "cancelled" | "no_cookie" | "expired" | "invalid" | "used" | "changed" | "x_error" | "busy";
 
 /** What the jar page shows about the X check of a coin jar. */
 export interface XStatus {
@@ -152,22 +153,26 @@ export function createXOwner(deps: {
     }
     if (!sameHandle(user.username, official.handle)) return done(s.slug, "wrong", { as: user.username });
 
+    let saved: "saved" | "taken" | "changed";
     try {
-      const saved = await db.tx(async (q) => {
+      saved = await db.tx(async (q) => {
         const locked = (await q.query<JarRow>("select * from jars where id = $1 for update", [s.jarId])).rows[0] ?? null;
-        if (!fits(locked)) return false;
-        await saveApproval(
+        if (!fits(locked)) return "changed" as const;
+        return saveApproval(
           q,
           { jarId: String(locked.id), chain: s.chain, token: s.token, xUserId: user.id, xUsername: user.username, source: official.source, officialHandle: official.handle, wallets: jarAddressKey(rowToJar(locked)) },
           now(),
         );
-        return true;
       });
-      if (!saved) return done(s.slug, "changed");
     } catch (e) {
       // Two approvals of the same coin at the same moment: the other one won.
       if ((e as { code?: string })?.code === "23505") return done(s.slug, "failed");
       throw e;
+    }
+    if (saved === "changed") return done(s.slug, "changed");
+    if (saved === "taken") {
+      console.log("x approval refused", JSON.stringify({ jar: s.slug, coin: `${s.chain}:${s.token}`, x: user.username, xId: user.id, why: "another X account holds the coin" }));
+      return done(s.slug, "taken");
     }
     console.log("x approval", JSON.stringify({ jar: s.slug, coin: `${s.chain}:${s.token}`, x: user.username, xId: user.id, source: official.source }));
     return done(s.slug, "approved");

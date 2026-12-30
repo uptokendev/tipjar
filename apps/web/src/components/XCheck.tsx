@@ -44,6 +44,8 @@ function resultText(q: URLSearchParams, official: string | null, approvedBy: str
   switch (q.get("x")) {
     case "approved":
       return approvedBy && open ? { ok: true, text: `Done. @${approvedBy} approved this jar, and beers are open.` } : { ok: false, text: "The approval did not go through. Try again." };
+    case "taken":
+      return { ok: false, text: "This coin's jar was already proven by another X account. If that is wrong, the earlier account can approve this jar instead." };
     case "wrong":
       return {
         ok: false,

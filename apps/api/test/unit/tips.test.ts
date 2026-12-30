@@ -300,7 +300,7 @@ describe("hide a tip message", () => {
     await makeJar();
     const id = await tipWithMessage(30, "rude words");
     const proof = await s.prove(owner, "hide", { slug: "my-project", tipId: id });
-    expect(proof.message).toContain(`hide the message of tip #${id} on the tip jar "my-project"`);
+    expect(proof.message).toContain(`hide the message of tip #${id} on the tip jar my-project`);
     const res = await s.call("POST", `/api/jars/my-project/tips/${id}/visibility`, { state: "hidden", proof });
     expect(res.status).toBe(200);
     expect(res.body.tip).toMatchObject({ hidden: true, message: null, name: null, usdCents: 500 });

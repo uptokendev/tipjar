@@ -1,4 +1,5 @@
 /** One button per wallet found in this browser. Before the wallet code is loaded: one Connect button. */
+import { missingSolanaWallets, solanaFirst, solanaWalletLabel } from "../wallet/names";
 import { loadWallets, useWallets } from "../wallet/store";
 
 /** Shown until the wallet code is here (it loads on demand, see wallet/store.ts). */
@@ -39,22 +40,36 @@ export function EvmWalletButtons({ none = "No EVM wallet found in this browser."
   );
 }
 
-export function SolanaWalletButtons({ none = "No Solana wallet found in this browser." }: { none?: string }) {
+/** `help`: what to do when the wallet someone means is not listed (the jar editor). */
+export function SolanaWalletButtons({ none = "No Solana wallet found in this browser.", help = false }: { none?: string; help?: boolean }) {
   const { api, solana } = useWallets();
   if (!api) return <LoadButton />;
   return (
     <>
       <div className="chips">
-        {solana.wallets.map((w) => (
+        {solanaFirst(solana.wallets).map((w) => (
           <button type="button" key={w.name} className="button secondary" disabled={solana.connecting} onClick={() => api.connectSolana(w.name)}>
             {w.icon && <img src={w.icon} alt="" className="wallet-icon" />}
-            {w.name}
+            {solanaWalletLabel(w.name)}
           </button>
         ))}
       </div>
       {solana.wallets.length === 0 && <div className="hint">{none}</div>}
       {solana.wallets.some((w) => w.name === "Phantom") && (
         <div className="hint">Phantom connects the account that is selected in Phantom. Switch it there first to use another one.</div>
+      )}
+      {help && (
+        <div className="hint">
+          Don't see your wallet? Unlock it or install it, then reload this page.
+          {missingSolanaWallets(solana.wallets.map((w) => w.name)).map((w) => (
+            <span key={w.name}>
+              {" "}
+              <a href={w.url} target="_blank" rel="noreferrer">
+                Install {w.name}
+              </a>
+            </span>
+          ))}
+        </div>
       )}
       {solana.error && <div className="hint error" role="alert">{solana.error}</div>}
     </>

@@ -6,8 +6,9 @@
 import "../polyfills";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { ConnectionProvider, useConnection, useWallet, WalletProvider } from "@solana/wallet-adapter-react";
+import { SolflareWalletAdapter } from "@solana/wallet-adapter-solflare";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useAccount, useConnectors, WagmiProvider } from "wagmi";
 import { connect, disconnect, getAccount, reconnect, signMessage } from "wagmi/actions";
@@ -77,11 +78,12 @@ function EvmState() {
         addresses: account.addresses ?? [],
         isConnected: account.isConnected,
         chainId: account.chainId,
+        name: account.connector && account.connector.id !== "injected" ? account.connector.name : undefined,
         connectors: connectors.map((c) => ({ uid: c.uid, id: c.id, name: c.name, type: c.type, icon: c.icon })),
         ...(account.isConnected ? { error: null } : {}),
       },
     });
-  }, [account.address, account.addresses, account.isConnected, account.chainId, connectors]);
+  }, [account.address, account.addresses, account.isConnected, account.chainId, account.connector, connectors]);
   return null;
 }
 
@@ -107,6 +109,8 @@ function SolanaState({ reset }: { reset: () => void }) {
         // Not awaited: a wallet that does not answer a connect may not answer this either.
         latest.current.disconnect().catch(() => {});
         latest.current.select(null);
+        // Solflare's adapter lays its window over the page: a connect given up on takes it away.
+        document.querySelectorAll(".solflare-wallet-adapter-iframe").forEach((el) => el.remove());
         reset();
       })
       .finally(() => setAttempting(false));
@@ -114,19 +118,22 @@ function SolanaState({ reset }: { reset: () => void }) {
 
   const address = sol.connected ? sol.publicKey?.toBase58() : undefined;
   const connecting = attempting || sol.connecting;
+  const name = sol.connected ? sol.wallet?.adapter.name : undefined;
   useEffect(() => {
     setWallets({
       solana: {
         address,
+        name,
         connected: sol.connected,
         connecting,
         wallets: sol.wallets
-          .filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable)
+          // The Solflare adapter also offers its web wallet when the extension is absent: not listed.
+          .filter((w) => w.readyState === WalletReadyState.Installed || (w.readyState === WalletReadyState.Loadable && w.adapter.name !== "Solflare"))
           .map((w) => ({ name: w.adapter.name, icon: w.adapter.icon })),
         ...(sol.connected ? { error: null } : {}),
       },
     });
-  }, [address, sol.connected, connecting, sol.wallets]);
+  }, [address, name, sol.connected, connecting, sol.wallets]);
 
   useEffect(() => {
     /** False when the wallet did not answer and the provider was rebuilt instead. */
@@ -180,6 +187,9 @@ function SolanaState({ reset }: { reset: () => void }) {
 function Stack() {
   const [generation, setGeneration] = useState(0);
   const reset = useRef(() => setGeneration((g) => g + 1)).current;
+  // Solflare's extension does not always announce itself through the Wallet Standard. Where it
+  // does, the announced wallet replaces this one. A new one per generation: a stuck connect goes.
+  const wallets = useMemo(() => [new SolflareWalletAdapter()], [generation]);
   useEffect(() => {
     void reconnect(wagmiConfig, { connectors: reconnectable() });
   }, []);
@@ -188,8 +198,8 @@ function Stack() {
       <QueryClientProvider client={queryClient}>
         <EvmState />
         <ConnectionProvider endpoint={rpcFor("solana")}>
-          {/* Empty list: Phantom, Solflare, Backpack and others register themselves (Wallet Standard). */}
-          <WalletProvider key={generation} wallets={[]} autoConnect={false}>
+          {/* Phantom, Backpack and others register themselves (Wallet Standard). */}
+          <WalletProvider key={generation} wallets={wallets} autoConnect={false}>
             <SolanaState reset={reset} />
           </WalletProvider>
         </ConnectionProvider>

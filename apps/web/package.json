@@ -13,8 +13,10 @@
   "dependencies": {
     "@fontsource/bricolage-grotesque": "^6.0.2",
     "@fontsource/inter": "^6.0.1",
+    "@reown/appkit-controllers": "^1.7.8",
     "@solana/wallet-adapter-base": "^0.9.27",
     "@solana/wallet-adapter-react": "^0.15.39",
+    "@solana/wallet-adapter-solflare": "0.6.34",
     "@solana/web3.js": "^1.98.4",
     "@tanstack/react-query": "^5.80.0",
     "@tipjar/core": "*",
@@ -23,8 +25,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "viem": "^2.31.0",
-    "wagmi": "^2.15.0",
-    "@reown/appkit-controllers": "^1.7.8"
+    "wagmi": "^2.15.0"
   },
   "devDependencies": {
     "@types/qrcode": "^1.5.6",

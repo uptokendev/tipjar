@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { missingSolanaWallets, solanaFirst, solanaWalletLabel } from "../src/wallet/names";
 import { missingSignatures, type WalletRef } from "../src/approval";
 
 const oldEvm: WalletRef = { kind: "evm", address: "0x4203000000000000000000000000000000006022" };
@@ -26,5 +27,21 @@ describe("missingSignatures", () => {
 
   it("needs a receiving wallet", () => {
     expect(missingSignatures([oldEvm], [], signed(oldEvm))).toEqual(["a receiving wallet"]);
+  });
+});
+
+describe("Solana wallet names", () => {
+  it("says which account an EVM wallet would give", () => {
+    expect(solanaWalletLabel("MetaMask")).toBe("MetaMask (Solana account)");
+    expect(solanaWalletLabel("Solflare")).toBe("Solflare");
+    expect(solanaWalletLabel("Phantom")).toBe("Phantom");
+  });
+
+  it("lists Solana wallets before the Solana accounts of EVM wallets", () => {
+    expect(solanaFirst([{ name: "MetaMask" }, { name: "Solflare" }]).map((w) => w.name)).toEqual(["Solflare", "MetaMask"]);
+  });
+
+  it("links only the wallets this browser does not have", () => {
+    expect(missingSolanaWallets(["MetaMask", "Solflare"]).map((w) => w.name)).toEqual(["Phantom", "Backpack"]);
   });
 });

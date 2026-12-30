@@ -143,10 +143,12 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
   const pickedChain = useRef(false);
   const solanaWasConnected = useRef(false);
   useEffect(() => {
+    // An EVM wallet may still be on its way back from the last page.
+    if (evm.restoring) return;
     const justConnected = solana.connected && !solanaWasConnected.current;
     solanaWasConnected.current = solana.connected;
     if (justConnected && !evm.isConnected && !pickedChain.current && chains.includes("solana")) setChain("solana");
-  }, [solana.connected, evm.isConnected, chains]);
+  }, [solana.connected, evm.isConnected, evm.restoring, chains]);
 
   async function send() {
     if (!api || !units || cents === null || textError) return;

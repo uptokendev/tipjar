@@ -90,7 +90,8 @@ on one jar, once, for 10 minutes. If you change a wallet or a chain after signin
 
 ### My jars
 
-[buymeabeer.xyz/mine](https://buymeabeer.xyz/mine), or **My jars** at the top of the site. **Connect wallet** at the top right works on every page. Connect
+[buymeabeer.xyz/mine](https://buymeabeer.xyz/mine), or **My jars** at the top of the site. **Connect wallet** at the top right works on every page, and the
+wallet stays connected from page to page until you disconnect. Connect
 an EVM wallet, a Solana wallet or both to see every jar that receives on that address, with links
 to its settings and share pages. At most 50 jars per address, newest first.
 

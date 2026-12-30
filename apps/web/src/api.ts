@@ -23,11 +23,73 @@ export interface PublicJar extends Jar {
   verified: PublicVerification[];
   /** The Buy & burn token is proven to be this jar's: see burnProof. */
   burnProven: boolean;
-  /** "registry": the coin's launchpad confirms the owner. "file": only listed in a verifying tipjar.json. */
-  burnProof: "file" | "registry" | null;
-  /** Plain beers to the jar's wallets. False: switched off, or the launchpad has not confirmed its coin's owner. */
+  /**
+   * "registry": the coin's launchpad confirms the owner. "x": the coin's X account approved this jar.
+   * "file": only listed in a verifying tipjar.json.
+   */
+  burnProof: "file" | "registry" | "x" | null;
+  /** Plain beers to the jar's wallets. False: switched off, or the coin's owner has not been confirmed. */
   tipsAllowed: boolean;
+  /** How a coin jar's beers were opened: its launchpad ("registry") or the coin's X account ("x"). */
+  ownerProof?: "registry" | "x" | null;
+  /** With ownerProof "x": the coin's X handle that approved the jar. */
+  ownerX?: string | null;
 }
+
+/** Why a coin has no official X account we can use. */
+export type NoXReason = "none" | "community" | "post" | "other" | "conflict";
+export type XLapseReason = "wallets_changed" | "coin_changed" | "handle_changed" | "no_official_x" | "moved" | "unreadable";
+
+/** The X check of a coin jar: the coin's official X account and this jar's approval. */
+export interface XStatus {
+  coin: { chain: ChainKey; token: string };
+  version: number;
+  /** The jar's wallets at `version`: the confirm screen shows only these. */
+  wallets: { solana: { address: string } | null; evm: { address: string; chains: ChainKey[] } | null };
+  official: { status: "found"; handle: string; source: "metadata" | "dexscreener" } | { status: "none"; reason: NoXReason } | { status: "failed" };
+  approval: { handle: string; approvedAt: string; live: boolean; lapseReason: XLapseReason | null } | null;
+}
+
+/** null: this site has no X sign-in set up (or the jar names no coin). */
+export async function getXStatus(slug: string): Promise<XStatus | null> {
+  try {
+    return await request<XStatus>("GET", `/api/jars/${encodeURIComponent(slug)}/x`);
+  } catch (e) {
+    if (e instanceof ApiCallError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+/** What this instance has switched on. */
+export interface Health {
+  ok: boolean;
+  network: string;
+  /** "Prove with X" is set up (X_CLIENT_ID on the API). */
+  xSignIn?: boolean;
+  /** Where X sends the browser back after sign-in (PUBLIC_URL/api/x/callback). */
+  xCallback?: string | null;
+}
+
+/**
+ * Can X sign-in finish from this page? The API sets its sign-in cookie on its own host, and X
+ * returns to xCallback: they must be the same host, and the page must be on PUBLIC_URL (the API
+ * accepts the start form from there only). A web build on another host than its API (VITE_API_URL
+ * on another domain) does not offer X sign-in.
+ */
+export function xSignInWorks(h: Health | undefined, pageHref = window.location.href): boolean {
+  if (!h?.xSignIn || !h.xCallback) return false;
+  try {
+    const callback = new URL(h.xCallback);
+    return new URL(pageHref).origin === callback.origin && new URL(API_URL, pageHref).hostname === callback.hostname;
+  } catch {
+    return false;
+  }
+}
+
+export const getHealth = () => request<Health>("GET", "/api/health");
+
+/** The confirm screen posts a form here (a real page load, so the browser follows on to X). */
+export const xStartUrl = () => `${API_URL}/api/x/start`;
 
 export interface Proof {
   nonce: string;

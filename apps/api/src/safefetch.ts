@@ -89,6 +89,11 @@ export interface SafeFetchOptions {
   accept?: string;
   /** Also return the raw bytes and content type (for pictures). */
   binary?: boolean;
+  /**
+   * May a redirect go from the first host (`site`, without www.) to `host`? Default: only the
+   * site itself or its www. twin. Every hop is still https and checked for public addresses.
+   */
+  redirectAllowed?: (site: string, host: string) => boolean;
   /** Tests only: resolver, address rule, port and CA for a local https server. */
   resolve?: LookupFn;
   isAllowed?: (address: string, family: number) => boolean;
@@ -197,7 +202,8 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
       }
       if (hop >= maxRedirects) throw new FetchFailure("The site redirected too many times", true);
       url = checkUrl(r.location, url.toString());
-      if (url.hostname.replace(/^www\./, "") !== site) {
+      const allowed = opts.redirectAllowed ?? ((from: string, to: string) => to.replace(/^www\./, "") === from);
+      if (!allowed(site, url.hostname.toLowerCase())) {
         throw new FetchFailure(`The file redirects to another site (${url.hostname}). Put it on ${site} itself.`, true);
       }
     }

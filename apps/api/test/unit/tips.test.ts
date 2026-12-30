@@ -370,6 +370,33 @@ describe("remove a tip", () => {
     expect(feed.total).toEqual({ usdCents: 700, count: 2 });
   });
 
+  it("a removed tip shows no name or message to anyone, and removing keeps a hidden message hidden", async () => {
+    await makeJar();
+    s.chainTx.set(`base:${HASH(63)}`, confirmed());
+    s.chainTx.set(`base:${HASH(64)}`, confirmed());
+    const abusive = (await claim({ tx: HASH(63), name: "Troll", message: "abuse" })).body.tip.id;
+    const hiddenFirst = (await claim({ tx: HASH(64), name: "Troll", message: "more abuse" })).body.tip.id;
+    const set = async (id: string, state: string, action: "hide" | "show" | "remove") =>
+      (await s.call("POST", `/api/jars/my-project/tips/${id}/visibility`, { state, proof: await s.prove(owner, action, { slug: "my-project", tipId: id }) })).body.tip;
+    const listed = async () => (await s.call("GET", "/api/jars/my-project/tips?include=removed")).body.tips as { id: string; name: string | null; message: string | null; hidden: boolean; removed: boolean }[];
+
+    // Removed straight away: no text in the answer, the public list or the claim status.
+    expect(await set(abusive, "removed", "remove")).toMatchObject({ removed: true, hidden: false, name: null, message: null });
+    expect((await listed()).find((t) => t.id === abusive)).toMatchObject({ removed: true, name: null, message: null });
+    expect((await s.call("GET", `/api/jars/my-project/tips/base/${HASH(63)}`)).body.tip).toMatchObject({ name: null, message: null });
+    expect(JSON.stringify((await claim({ tx: HASH(63), name: "Troll", message: "abuse" })).body)).not.toContain("abuse");
+
+    // Hidden, then removed: it stays hidden, and comes back hidden.
+    await set(hiddenFirst, "hidden", "hide");
+    expect(await set(hiddenFirst, "removed", "remove")).toMatchObject({ removed: true, hidden: true, message: null });
+    expect(JSON.stringify(await listed())).not.toContain("abuse");
+    expect(await set(hiddenFirst, "hidden", "hide")).toMatchObject({ removed: false, hidden: true, message: null });
+    expect((await s.call("GET", "/api/jars/my-project/tips")).body.tips.find((t: { id: string }) => t.id === hiddenFirst)).toMatchObject({ hidden: true, message: null, name: null });
+
+    // Only an explicit "show" brings the text back.
+    expect(await set(abusive, "visible", "show")).toMatchObject({ removed: false, hidden: false, message: "abuse", name: "Troll" });
+  });
+
   it("a hide signature cannot remove", async () => {
     await makeJar();
     s.chainTx.set(`base:${HASH(62)}`, confirmed());

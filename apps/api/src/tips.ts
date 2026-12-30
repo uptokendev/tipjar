@@ -175,7 +175,7 @@ export interface PublicTip {
   amount: string | null;
   usdCents: number | null;
   name: string | null;
-  /** Null when the tipper left none, the project hid it, or two claims brought different text. */
+  /** Null when the tipper left none, the project hid it or removed the tip, or two claims brought different text. */
   message: string | null;
   hidden: boolean;
   removed: boolean;
@@ -202,8 +202,9 @@ export function rowToPublicTip(r: TipRow, network: Network): PublicTip {
     decimals: r.decimals,
     amount: r.amount === null ? null : String(r.amount),
     usdCents: r.usd_cents === null ? null : Number(r.usd_cents),
-    name: r.hidden || r.text_contested ? null : r.name,
-    message: r.hidden || r.text_contested ? null : r.message,
+    // A hidden message, and every removed tip (the feed with include=removed is public), shows no text.
+    name: r.hidden || r.removed || r.text_contested ? null : r.name,
+    message: r.hidden || r.removed || r.text_contested ? null : r.message,
     hidden: r.hidden,
     removed: r.removed,
     time: new Date(r.block_time ?? r.received_at).toISOString(),
@@ -479,8 +480,15 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
       return rows[0] ?? null;
     },
 
+    /**
+     * visible: listed, message shown. hidden: listed, message hidden. removed: off the list and the
+     * total; a hidden message stays hidden (putting the tip back as "hidden" keeps it so).
+     */
     async setState(q: Queryable, id: string, state: TipState): Promise<TipRow> {
-      const { rows } = await q.query<TipRow>("update tips set hidden = $2, removed = $3 where id = $1 returning *", [id, state === "hidden", state === "removed"]);
+      const { rows } =
+        state === "removed"
+          ? await q.query<TipRow>("update tips set removed = true where id = $1 returning *", [id])
+          : await q.query<TipRow>("update tips set hidden = $2, removed = false where id = $1 returning *", [id, state === "hidden"]);
       return rows[0]!;
     },
 

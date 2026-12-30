@@ -17,13 +17,26 @@ import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
 import { createShare } from "./share.js";
 import { serveWeb } from "./web.js";
+import { createOwnerRegistry, dbOwnerStore } from "./owners.js";
 
 const config = loadConfig();
 const db = openPglite(process.env.PGLITE_DIR || undefined);
 await migrate(db);
 const tokens = createTokenInfo({ network: config.network, overrides: config.rpcOverrides });
+// DEV_JARFILES=./files.json ({ "<file url>": "<file text>" }) stands in for websites in local tests.
+// Read on every check, so a test can put a file up after the jar exists.
+const devFilesPath = process.env.DEV_JARFILES;
+const fetchFile = devFilesPath
+  ? async (url: string): Promise<FetchedFile> => {
+      const files = JSON.parse(readFileSync(devFilesPath, "utf8")) as Record<string, string>;
+      return url in files ? { status: 200, body: files[url]!, url } : { status: 404, body: "", url };
+    }
+  : (url: string) => safeFetch(url);
+const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl, store: dbOwnerStore(db) }) : undefined;
+const verifications = createVerificationService({ db, fetchFile, now: () => new Date(), ownerRegistry });
 const tips = createTipService({
   db,
+  tipGate: (jarId) => verifications.tipGate(jarId),
   burnValue: createBurnValue({ network: config.network }),
   tokenMeta: async (chain, token) => {
     const t = await tokens.info(chain, token);
@@ -34,16 +47,6 @@ const tips = createTipService({
   network: config.network,
   now: () => new Date(),
 });
-// DEV_JARFILES=./files.json ({ "<file url>": "<file text>" }) stands in for websites in local tests.
-// Read on every check, so a test can put a file up after the jar exists.
-const devFilesPath = process.env.DEV_JARFILES;
-const fetchFile = devFilesPath
-  ? async (url: string): Promise<FetchedFile> => {
-      const files = JSON.parse(readFileSync(devFilesPath, "utf8")) as Record<string, string>;
-      return url in files ? { status: 200, body: files[url]!, url } : { status: 404, body: "", url };
-    }
-  : (url: string) => safeFetch(url);
-const verifications = createVerificationService({ db, fetchFile, now: () => new Date() });
 const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
 const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
 // WEB_DIST: serve the built web app too, as the real server does.

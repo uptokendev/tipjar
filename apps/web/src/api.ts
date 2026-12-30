@@ -21,8 +21,12 @@ export interface PublicJar extends Jar {
   updatedAt: string;
   walletsChangedAt: string | null;
   verified: PublicVerification[];
-  /** The Buy & burn token is listed in a tipjar.json that verifies this jar. */
+  /** The Buy & burn token is proven to be this jar's: see burnProof. */
   burnProven: boolean;
+  /** "registry": the coin's launchpad confirms the owner. "file": only listed in a verifying tipjar.json. */
+  burnProof: "file" | "registry" | null;
+  /** Plain beers to the jar's wallets. False: switched off, or the launchpad has not confirmed its coin's owner. */
+  tipsAllowed: boolean;
 }
 
 export interface Proof {
@@ -64,7 +68,7 @@ export async function getJar(slug: string): Promise<PublicJar | null> {
 export const checkSlug = (slug: string) =>
   request<{ available: boolean; reason?: string }>("GET", `/api/slugs/${encodeURIComponent(slug)}`);
 
-export const createChallenge = (args: { kind: ProofKind; address: string; action: ProofAction; slug: string; wallets?: Jar["wallets"]; burn?: Jar["burn"]; tipId?: string; evmChainId?: number }) =>
+export const createChallenge = (args: { kind: ProofKind; address: string; action: ProofAction; slug: string; wallets?: Jar["wallets"]; burn?: Jar["burn"]; coin?: Jar["coin"]; tipId?: string; evmChainId?: number }) =>
   request<{ nonce: string; message: string; expiresAt: string }>("POST", "/api/challenges", args);
 
 export const createJar = (jar: Jar, proofs: Proof[]) => request<PublicJar>("POST", "/api/jars", { jar, proofs });
@@ -95,7 +99,8 @@ export type TipStatus = "pending" | "confirmed" | "rejected";
 
 /** Records a tip: posted right after the wallet returns the transaction id, then again to follow it. */
 export const claimTip = (args: { slug: string; chain: ChainKey; tx: string; kind?: "tip" | "burn"; name?: string; message?: string }) =>
-  request<{ status: TipStatus; reason?: string; tip: PublicTip }>("POST", "/api/tips", args);
+  // No `tip` when a coin jar refused the claim without storing it.
+  request<{ status: TipStatus; reason?: string; tip?: PublicTip }>("POST", "/api/tips", args);
 
 export interface TipPage {
   total: { usdCents: number; count: number };

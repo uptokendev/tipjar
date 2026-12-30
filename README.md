@@ -193,8 +193,17 @@ so the jar only offers Buy & burn.
 - Slippage is 1%. A swap with more than 5% price impact is refused (EVM: the route's dollar value out against in, as KyberSwap reports it; Solana: Jupiter's price impact).
 - On EVM chains (except Robinhood, which GoPlus does not cover yet) a token flagged as a honeypot
   or one that cannot be bought is refused.
-- A jar can name any token with a route. Unless the jar's verified file lists the token, the
-  page warns "This project has not proven it owns this token." To prove it, add the token to
+- A jar can name any token with a route. **A jar that names a coin takes beers only when the
+  coin's launchpad confirms that one of the jar's wallets owns it**, through the owner registry
+  below. A jar names a coin with its `coin` field or with a Buy & burn token (`coin` can also
+  be set without Buy & burn; with both, they are the same token). Until confirmed, nothing can
+  be paid to the jar's wallets through the site and a plain tip is not recorded: a Buy & burn
+  jar offers only that, a jar with just a `coin` offers nothing yet. Beers open by themselves
+  once confirmed. An instance without an owner registry keeps every coin jar closed to beers.
+  Changing or removing the coin needs the same signatures as a wallet change and shows the
+  7-day warning.
+- Unless the owner is confirmed or the jar's verified file lists the token, the page warns
+  "This project has not proven it owns this token." To list it in the file, add the token to
   the jar's entry in `tipjar.json`:
 
 ```json
@@ -217,6 +226,48 @@ so the jar only offers Buy & burn.
   keeps a burn pending (tried again for a day).
 - Buy & burn runs on mainnets only: the swap APIs have no testnets. Stablecoins, wrapped native
   coins and the native coin itself cannot be named as the burn token.
+
+### Owner registry (optional)
+
+Set `OWNER_REGISTRY_URL` to a service that knows who owns a token, such as a launchpad. The
+server asks
+
+```
+GET <OWNER_REGISTRY_URL>?chain=<chain>&token=<address>
+```
+
+with `chain` one of `solana`, `ethereum`, `base`, `arbitrum`, `bnb`, `robinhood`, and expects
+
+```json
+{ "owners": [{ "address": "…", "source": "launch" }] }
+```
+
+where `source` is `launch` or `claim`. A token the registry does not know, and a chain it does
+not serve, must get `200 {"owners":[]}`. Any other status (a 404 too) counts as a failure, not
+as "no owner", so a wrong `OWNER_REGISTRY_URL` cannot close every coin jar. An entry that is not
+an address on the token's chain, or has another `source`, is left out.
+
+The wallet counts when an address is the jar's own wallet on that chain (Solana: exactly; EVM:
+ignoring case, and only if the jar lists the token's chain). The server waits 5 seconds, reads
+at most 64 KB, follows no redirects and needs `https` on mainnet. An answer is kept for 5
+minutes. A failed one is asked again after 30 seconds, and the last good answer (also kept in
+the database, so a restart does not lose it) stands in for up to an hour. A plain tip claimed
+while the registry cannot be asked stays pending: the chain is read as for any tip (a
+transaction the chain does not show ends after an hour), and once the chain shows it the
+registry is asked again. Only a good answer without the jar's wallet rejects it. A plain tip
+claimed on a jar that does not take beers yet is refused and not stored; it can be sent again
+once the owner is confirmed.
+
+### For other services
+
+- `GET /api/jars/<name>` includes `burnProven`, `burnProof` (`"file"`, `"registry"` or `null`)
+  and `tipsAllowed`.
+- `GET /api/jars?token=<chain>:<address>` returns `{"jars": [...]}`: the jars whose coin (`coin`
+  or Buy & burn token) is that token, the confirmed owner's first and then newest first, at most 20, each shaped like `GET /api/jars/<name>`. Any
+  wallet owner can make a jar that names any coin, so check `tipsAllowed` (or, for a jar with
+  plain tips switched off, `burnProof: "registry"`).
+
+To call the API from another site's pages, add that origin to `WEB_ORIGINS`.
 
 ## What a tip transaction looks like
 

@@ -4,7 +4,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { CHAINS, isReservedSlug, jarChains, SLUG_RE } from "@tipjar/core";
+import { CHAINS, isReservedSlug, jarChains, jarCoin, SLUG_RE } from "@tipjar/core";
 import { defaultCardSvg, jarCardSvg, renderPng, type CardJar } from "./card.js";
 import type { Db } from "./db.js";
 import { fetchLogoFile, logoDataUri, type LogoFetcher } from "./logo.js";
@@ -95,13 +95,19 @@ export function createShare(deps: ShareDeps): ShareService {
     const row = await getJar(db, slug);
     if (!row) return null;
     const jar = rowToJar(row);
-    const [total, verified] = await Promise.all([raised(tips, row), verifications.publicFor(row)]);
     const chains = jarChains(jar);
-    if (!chains.length && jar.burn) chains.push(jar.burn.chain);
+    // A jar with a coin takes beers only once its owner is confirmed (tipsAllowed on the API).
+    const beers = async () => chains.length > 0 && (!jarCoin(jar) || (await verifications.ownership(row)) === "yes");
+    const [total, verified, beersOpen] = await Promise.all([raised(tips, row), verifications.publicFor(row), beers()]);
+    const said = beersOpen
+      ? `Buy ${jar.name} a beer from $1 on ${list(chains.map((c) => CHAINS[c].name))}`
+      : jar.burn
+        ? `Buy & burn ${jar.name}'s token on ${CHAINS[jar.burn.chain].name}`
+        : `Beers for ${jar.name} open once the owner of its coin is confirmed`;
     return {
       slug: row.slug,
       name: jar.name,
-      description: jar.description ?? `Buy ${jar.name} a beer from $1 on ${list(chains.map((c) => CHAINS[c].name))}`,
+      description: jar.description ?? said,
       usdCents: total.usdCents,
       count: total.count,
       verified: verified[0]?.label ?? null,

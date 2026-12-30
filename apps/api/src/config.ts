@@ -13,6 +13,19 @@ export interface Config {
   rpcOverrides: Partial<Record<ChainKey, string>>;
   /** Ethereum mainnet RPC used to read the Chainlink USD prices (also on testnet). */
   priceRpc: string;
+  /** Asked who owns a Buy & burn token (see owners.ts). Unset: only tipjar.json proves a token. */
+  ownerRegistryUrl?: string;
+}
+
+function ownerRegistryUrl(value: string | undefined, network: Network): string | undefined {
+  if (!value) return undefined;
+  const url = new URL(value);
+  // Its answer decides whether a jar takes beers: on mainnet it must not be changeable in transit.
+  if (url.protocol !== "https:" && !(network === "testnet" && url.protocol === "http:")) {
+    throw new Error("OWNER_REGISTRY_URL must start with https:// (http:// is allowed on testnet only)");
+  }
+  if (url.username || url.password) throw new Error("OWNER_REGISTRY_URL must not contain a login");
+  return url.toString();
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -37,8 +50,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const missing = Object.entries(rpcOverrides).filter(([, v]) => !v).map(([k]) => `RPC_${k.toUpperCase()}`);
     if (missing.length) throw new Error(`On mainnet set RPC providers you trust: ${missing.join(", ")}`);
   }
+  const registry = ownerRegistryUrl(env.OWNER_REGISTRY_URL, network);
   return {
     network,
+    ...(registry ? { ownerRegistryUrl: registry } : {}),
     webOrigins,
     publicUrl: env.PUBLIC_URL ? new URL(env.PUBLIC_URL).origin : webOrigins[0]!,
     rpcProxyPerMinute: Math.max(60, Number(env.RPC_PROXY_PER_MINUTE) || 3000),

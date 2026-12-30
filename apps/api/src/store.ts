@@ -1,4 +1,4 @@
-import type { EvmChainKey, Jar, ProofAction, ProofKind } from "@tipjar/core";
+import { CHAINS, type ChainKey, type EvmChainKey, type Jar, type ProofAction, type ProofKind } from "@tipjar/core";
 import type { Queryable } from "./db.js";
 
 export interface JarRow {
@@ -17,6 +17,7 @@ export interface JarRow {
   version: number;
   verify_checked_at?: Date | null;
   burn: Jar["burn"] | null;
+  coin: Jar["coin"] | null;
 }
 
 export interface ChallengeRow {
@@ -52,6 +53,7 @@ export function rowToJar(r: JarRow): Jar {
       ...(r.solana_address ? { solana: { address: r.solana_address } } : {}),
     },
     ...(r.burn ? { burn: r.burn } : {}),
+    ...(r.coin ? { coin: r.coin } : {}),
   };
 }
 
@@ -69,6 +71,24 @@ export async function getJarById(q: Queryable, id: string): Promise<JarRow | nul
   return rows[0] ?? null;
 }
 
+/**
+ * Jars whose coin (`coin`, else the Buy & burn token) is this one: first those holding one of
+ * `owners` as their wallet on the coin's chain, then the rest, each newest first. `token` as
+ * parseJarCoin returns it. So newer jars naming the coin cannot push its owner's jar off the list.
+ */
+export async function jarsByCoin(q: Queryable, chain: ChainKey, token: string, owners: string[] = [], limit = 20): Promise<JarRow[]> {
+  const evm = CHAINS[chain].kind === "evm";
+  const owned = evm
+    ? "(evm_address is not null and $1 = any(evm_chains) and lower(evm_address) = any($3::text[]))"
+    : "(solana_address is not null and solana_address = any($3::text[]))";
+  const { rows } = await q.query<JarRow>(
+    `select * from jars where coalesce(coin, burn) ->> 'chain' = $1 and coalesce(coin, burn) ->> 'token' = $2
+     order by ${owned} desc, created_at desc, id desc limit $4`,
+    [chain, token, evm ? owners.map((a) => a.toLowerCase()) : owners, limit],
+  );
+  return rows;
+}
+
 const jarColumns = (jar: Jar) => [
   jar.name,
   jar.description ?? null,
@@ -78,12 +98,13 @@ const jarColumns = (jar: Jar) => [
   jar.wallets.evm?.chains ?? [],
   jar.wallets.solana?.address ?? null,
   jar.burn ? JSON.stringify(jar.burn) : null,
+  jar.coin ? JSON.stringify(jar.coin) : null,
 ];
 
 export async function insertJar(q: Queryable, jar: Jar, now: Date): Promise<JarRow> {
   const { rows } = await q.query<JarRow>(
-    `insert into jars (slug, name, description, logo_url, links, evm_address, evm_chains, solana_address, burn, created_at, updated_at)
-     values ($1, $2, $3, $4, $5::jsonb, $6, $7::text[], $8, $9::jsonb, $10, $10) returning *`,
+    `insert into jars (slug, name, description, logo_url, links, evm_address, evm_chains, solana_address, burn, coin, created_at, updated_at)
+     values ($1, $2, $3, $4, $5::jsonb, $6, $7::text[], $8, $9::jsonb, $10::jsonb, $11, $11) returning *`,
     [jar.slug, ...jarColumns(jar), now],
   );
   return rows[0]!;
@@ -93,8 +114,8 @@ export async function insertJar(q: Queryable, jar: Jar, now: Date): Promise<JarR
 export async function updateJar(q: Queryable, id: string, version: number, jar: Jar, now: Date, walletsChanged: boolean): Promise<JarRow | null> {
   const { rows } = await q.query<JarRow>(
     `update jars set name = $3, description = $4, logo_url = $5, links = $6::jsonb, evm_address = $7,
-       evm_chains = $8::text[], solana_address = $9, burn = $10::jsonb, updated_at = $11,
-       wallets_changed_at = case when $12 then $11 else wallets_changed_at end,
+       evm_chains = $8::text[], solana_address = $9, burn = $10::jsonb, coin = $11::jsonb, updated_at = $12,
+       wallets_changed_at = case when $13 then $12 else wallets_changed_at end,
        version = version + 1
      where id = $1 and version = $2 returning *`,
     [id, version, ...jarColumns(jar), now, walletsChanged],

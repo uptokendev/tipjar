@@ -8,6 +8,7 @@ import { safeFetch } from "./safefetch.js";
 import { createVerificationService } from "./verifications.js";
 import { createBurnValue, createTokenInfo } from "./tokens.js";
 import { serveWeb } from "./web.js";
+import { createOwnerRegistry, dbOwnerStore } from "./owners.js";
 import { createShare } from "./share.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -39,8 +40,11 @@ try {
 console.log(applied.length ? `database ready, migrations applied: ${applied.join(", ")}` : "database ready");
 
 const tokens = createTokenInfo({ network: config.network, overrides: config.rpcOverrides });
+const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl, store: dbOwnerStore(db) }) : undefined;
+const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date(), ownerRegistry });
 const tips = createTipService({
   db,
+  tipGate: (jarId) => verifications.tipGate(jarId),
   burnValue: createBurnValue({ network: config.network }),
   tokenMeta: async (chain, token) => {
     const t = await tokens.info(chain, token);
@@ -51,7 +55,6 @@ const tips = createTipService({
   network: config.network,
   now: () => new Date(),
 });
-const verifications = createVerificationService({ db, fetchFile: (url) => safeFetch(url), now: () => new Date() });
 const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
 const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
 // Claims whose tab was closed before the chain confirmed them.

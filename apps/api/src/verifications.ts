@@ -16,8 +16,10 @@
  *   once per 30 s per jar, 10 per 10 minutes per caller), so a file put up a moment ago counts.
  */
 
-import { jarAddressKey, matchJarFile, tokenKey, verifySources, type VerifyKind, type VerifySource } from "@tipjar/core";
+import { CHAINS, jarAddressKey, jarCoin, jarRecipient, matchJarFile, tokenKey, verifySources, type ChainKey, type Jar, type VerifyKind, type VerifySource } from "@tipjar/core";
 import type { Db } from "./db.js";
+import type { TipGate } from "./tips.js";
+import { noOwnerRegistry, type OwnerAnswer, type OwnerRegistry } from "./owners.js";
 import { FetchFailure, type FetchedFile } from "./safefetch.js";
 import { getJarById, rowToJar, type JarRow } from "./store.js";
 
@@ -59,6 +61,8 @@ export interface VerificationStatus {
   checkedAt: string | null;
 }
 
+export type BurnProof = "file" | "registry";
+
 export type FileFetcher = (url: string) => Promise<FetchedFile>;
 
 export interface VerificationService {
@@ -68,16 +72,35 @@ export interface VerificationService {
   checkLater(row: JarRow): void;
   /** Tests: waits for every checkLater. */
   settled(): Promise<void>;
-  publicFor(row: JarRow): Promise<PublicVerification[]>;
-  /** Is the jar's Buy & burn token listed in a tipjar.json that verifies the jar now? */
-  burnProven(row: JarRow): Promise<boolean>;
+  /** `rows`: the jar's verification rows, if the caller already loaded them (see rowsForJars). */
+  publicFor(row: JarRow, rows?: VerificationRow[]): Promise<PublicVerification[]>;
+  /** The verification rows of several jars in one query, by jar id. */
+  rowsForJars(jarIds: string[]): Promise<Map<string, VerificationRow[]>>;
+  /**
+   * Why the jar's Buy & burn token counts as the jar's own: "registry" (the owner registry
+   * names one of the jar's wallets as its owner; only this opens plain tips), else "file"
+   * (listed in a tipjar.json that verifies the jar now), or null (not proven, or no token).
+   * `answer`: the registry's answer for the jar's token, if the caller already has it.
+   */
+  burnProof(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[]): Promise<BurnProof | null>;
+  /** The registry's answer for one token. */
+  owners(chain: ChainKey, token: string): Promise<OwnerAnswer>;
+  /**
+   * May this jar take a plain tip, as far as its coin goes? "yes": it names no coin, or the
+   * registry names its wallet as the owner. "unknown": the registry could not be asked and no
+   * recent answer names the jar's wallet.
+   */
+  ownership(row: JarRow, answer?: OwnerAnswer): Promise<TipGate>;
+  /** ownership() of the jar as it is now. */
+  tipGate(jarId: string): Promise<TipGate>;
   statusFor(row: JarRow): Promise<VerificationStatus[]>;
   /** One pass of the background loop. Returns how many jars it checked. */
   recheckDue(limit?: number): Promise<number>;
 }
 
-export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher; now: () => Date }): VerificationService {
+export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher; now: () => Date; ownerRegistry?: OwnerRegistry }): VerificationService {
   const { db, fetchFile, now } = deps;
+  const ownerRegistry = deps.ownerRegistry ?? noOwnerRegistry;
   const inflight = new Set<Promise<unknown>>();
   const cache = new Map<string, { at: number; file: Promise<FetchedFile> }>();
 
@@ -184,6 +207,21 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
     return statusFor(row);
   }
 
+  /** Does the registry name the jar's wallet on the coin's chain as an owner of the jar's coin? */
+  async function ownership(jar: Jar, answer?: OwnerAnswer): Promise<TipGate> {
+    const coin = jarCoin(jar);
+    if (!coin) return "yes";
+    const { chain, token } = coin;
+    // Only a wallet the jar has on the token's own chain: an EVM address listed for Base says
+    // nothing about the same address on a chain the jar does not list.
+    const wallet = jarRecipient(jar, chain);
+    if (!wallet) return "no";
+    const same = (address: string) => (CHAINS[chain].kind === "evm" ? address.toLowerCase() === wallet.toLowerCase() : address === wallet);
+    const { owners, failed } = answer ?? (await ownerRegistry.owners(chain, token));
+    if (owners.some((o) => same(o.address))) return "yes";
+    return failed ? "unknown" : "no";
+  }
+
   return {
     checkJar: (row, opts) => checkJar(row, opts?.fresh ?? false),
     checkLater(row) {
@@ -195,8 +233,8 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
     async settled() {
       while (inflight.size) await Promise.all([...inflight]);
     },
-    async publicFor(row) {
-      const rows = await rowsFor(row.id);
+    async publicFor(row, given) {
+      const rows = given ?? (await rowsFor(row.id));
       const t = now();
       const out: PublicVerification[] = [];
       for (const source of verifySources(rowToJar(row))) {
@@ -206,16 +244,31 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
       return out;
     },
     statusFor,
-    async burnProven(row) {
+    owners: (chain, token) => ownerRegistry.owners(chain, token),
+    ownership: (row, answer) => ownership(rowToJar(row), answer),
+    async tipGate(jarId) {
+      const row = await getJarById(db, jarId);
+      return row ? ownership(rowToJar(row)) : "unknown";
+    },
+    async rowsForJars(jarIds) {
+      const out = new Map<string, VerificationRow[]>(jarIds.map((id) => [String(id), []]));
+      if (!jarIds.length) return out;
+      const { rows } = await db.query<VerificationRow>("select * from jar_verifications where jar_id = any($1::bigint[])", [jarIds]);
+      for (const r of rows) out.get(String(r.jar_id))?.push(r);
+      return out;
+    },
+    async burnProof(row, answer, given) {
       const jar = rowToJar(row);
-      if (!jar.burn) return false;
+      if (!jar.burn) return null;
+      if ((await ownership(jar, answer)) === "yes") return "registry";
       const key = tokenKey(jar.burn.chain, jar.burn.token);
-      const rows = await rowsFor(row.id);
+      const rows = given ?? (await rowsFor(row.id));
       const t = now();
-      return verifySources(jar).some((source) => {
+      const inFile = verifySources(jar).some((source) => {
         const v = rows.find((r) => r.kind === source.kind);
         return !!v && shown(v, source, row, t) && v.tokens.includes(key);
       });
+      return inFile ? "file" : null;
     },
     async recheckDue(limit = 20) {
       const t = now().getTime();

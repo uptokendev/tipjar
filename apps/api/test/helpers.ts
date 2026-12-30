@@ -14,6 +14,7 @@ import { createTipService, type TipChecker } from "../src/tips.js";
 import { createRpcProxy } from "../src/rpcproxy.js";
 import { createShare } from "../src/share.js";
 import type { LogoFetcher } from "../src/logo.js";
+import type { OwnerRegistry } from "../src/owners.js";
 import type { FetchedFile } from "../src/safefetch.js";
 import { createVerificationService, type FileFetcher } from "../src/verifications.js";
 
@@ -37,7 +38,7 @@ export function solanaSigner(): Signer {
   };
 }
 
-export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher; fetchLogo?: LogoFetcher } = {}) {
+export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher; fetchLogo?: LogoFetcher; ownerRegistry?: OwnerRegistry } = {}) {
   // TEST_DATABASE_URL runs the same tests on a real Postgres with the production driver.
   // The schema is wiped first, so point it only at a throwaway database.
   let db: Db;
@@ -62,8 +63,25 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
   const burnWorth: { value: bigint | Error } = { value: 10n ** 30n };
   const checks: string[] = [];
   const price = { ETH: 300_000_000_000n, BNB: 60_000_000_000n, SOL: 15_000_000_000n } as Record<string, bigint | null>; // $3000, $600, $150
+  // Fake web: tests put what a URL serves here (a string is a 200, a function can throw or give any status).
+  const web = new Map<string, string | (() => FetchedFile | Promise<FetchedFile>)>();
+  const fetched: string[] = [];
+  const verifications = createVerificationService({
+    db,
+    ownerRegistry: opts.ownerRegistry,
+    now: clock.now,
+    fetchFile:
+      opts.fetchFile ??
+      (async (url) => {
+        fetched.push(url);
+        const v = web.get(url);
+        if (v === undefined) return { status: 404, body: "", url };
+        return typeof v === "string" ? { status: 200, body: v, url } : v();
+      }),
+  });
   const tips = createTipService({
     db,
+    tipGate: (jarId) => verifications.tipGate(jarId),
     network: "testnet",
     now: clock.now,
     checker: opts.checker ?? {
@@ -90,21 +108,6 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
         return { price: p, expo: -8, publishTime: 0 };
       },
     },
-  });
-  // Fake web: tests put what a URL serves here (a string is a 200, a function can throw or give any status).
-  const web = new Map<string, string | (() => FetchedFile | Promise<FetchedFile>)>();
-  const fetched: string[] = [];
-  const verifications = createVerificationService({
-    db,
-    now: clock.now,
-    fetchFile:
-      opts.fetchFile ??
-      (async (url) => {
-        fetched.push(url);
-        const v = web.get(url);
-        if (v === undefined) return { status: 404, body: "", url };
-        return typeof v === "string" ? { status: 200, body: v, url } : v();
-      }),
   });
   const tokens = {
     async info(chain: ChainKey, token: string): Promise<TokenInfo> {

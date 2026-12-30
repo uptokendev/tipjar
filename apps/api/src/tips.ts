@@ -60,6 +60,11 @@ export const backoffMs = (checks: number) => Math.min(10_000 * 2 ** Math.min(che
 
 export class TipBusyError extends Error {}
 
+export const UNPROVEN_TIP_REASON = "This jar takes Buy & burn only until its owner is verified for its coin";
+
+/** May a jar with a coin take a plain tip? "unknown": the owner registry could not be asked. */
+export type TipGate = "yes" | "no" | "unknown";
+
 export interface TipChecker {
   check(chain: ChainKey, hash: string, recipient: string): Promise<TipCheck>;
   /** Buy & burn: did this transaction buy `token` with one of our coins and burn it, tagged for the jar `slug`? */
@@ -155,6 +160,8 @@ export interface TipRow {
   burned: string | null;
   burn_decimals: number | null;
   burn_symbol: string | null;
+  /** The owner registry could not be asked when this tip was claimed: ask again before counting it. */
+  owner_unchecked: boolean;
 }
 
 export interface PublicTip {
@@ -224,8 +231,9 @@ export const BURN_WORTH_MIN_PERCENT = 70n;
 /** Decimals and symbol of a Buy & burn token, for the list. Best effort: null when unknown. */
 export type TokenMeta = (chain: ChainKey, token: string) => Promise<{ decimals: number | null; symbol: string | null }>;
 
-export function createTipService(deps: { db: Db; checker: TipChecker; prices: PriceSource; network: Network; now: () => Date; tokenMeta?: TokenMeta; burnValue: BurnValue }) {
+export function createTipService(deps: { db: Db; checker: TipChecker; prices: PriceSource; network: Network; now: () => Date; tokenMeta?: TokenMeta; burnValue: BurnValue; tipGate?: (jarId: string) => Promise<TipGate> }) {
   const { db, checker, prices, network, now } = deps;
+  const tipGate = deps.tipGate ?? (async (): Promise<TipGate> => "unknown");
   const tokenMeta: TokenMeta = deps.tokenMeta ?? (async () => ({ decimals: null, symbol: null }));
   const age = (row: TipRow) => now().getTime() - new Date(row.pending_since).getTime();
   const reload = async (row: TipRow): Promise<TipRow> => (await db.query<TipRow>("select * from tips where id = $1", [row.id])).rows[0]!;
@@ -304,6 +312,14 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
     if (cents < (check.asset.usdPegged ? STABLE_MIN_CENTS : NATIVE_MIN_CENTS)) return reject(row, "Below the $1 minimum");
     if (cents > (check.asset.usdPegged ? MAX_RECORDED_CENTS : (MAX_RECORDED_CENTS * 105n) / 100n)) return reject(row, "Above the $10,000 limit for one tip");
 
+    // Claimed while the owner registry could not be asked: ask only now that the chain shows
+    // the tip, so a made-up hash still ends after an hour like on any other jar.
+    if (row.owner_unchecked) {
+      const gate = await tipGate(row.jar_id).catch((): TipGate => "unknown");
+      if (gate === "no") return reject(row, UNPROVEN_TIP_REASON, true);
+      if (gate === "unknown") return later(row, "Could not check the coin's owner right now", false);
+    }
+
     const keepText = receivedAt <= blockTime.getTime() + MESSAGE_GRACE_MS;
     const burned = "burned" in check ? check.burned : null;
     const meta = burned !== null ? await tokenMeta(row.chain, row.to_address).catch(() => ({ decimals: null, symbol: null })) : { decimals: null, symbol: null };
@@ -312,7 +328,7 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
         `update tips set status = 'confirmed', reason = null, from_address = $2, asset = $3, symbol = $4, decimals = $5,
            amount = $6, usd_cents = $7, block_time = $8, checked_at = $9, confirmed_at = $9, next_check_at = null,
            name = case when $10 then name else null end, message = case when $10 then message else null end,
-           burned = $11, burn_decimals = $12, burn_symbol = $13
+           burned = $11, burn_decimals = $12, burn_symbol = $13, owner_unchecked = false
          where id = $1 and status = 'pending' returning *`,
         [row.id, check.from, check.asset.id, check.asset.symbol, check.asset.decimals, check.amount.toString(), cents.toString(), blockTime, now(), keepText, burned?.toString() ?? null, meta.decimals, meta.symbol],
       );
@@ -340,10 +356,17 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
      * the tip is still open (pending, or within the grace after its block), both texts
      * are dropped: a copycat can at worst blank a message, never put words on someone
      * else's tip. A claim that expired unseen is reopened.
+     *
+     * `gate` (plain tips on a jar with a coin). "no": the jar does not take this tip now. A new
+     * claim is not stored (null is returned) and never read from chain; it can be sent again
+     * once the jar takes beers. "unknown": the claim stays pending until the registry answers.
+     * A claim already pending or confirmed is left as it is.
      */
-    async claim(args: { jarId: string; chain: ChainKey; hash: string; recipient: string; kind?: "tip" | "burn"; name?: string; message?: string }): Promise<TipRow> {
+    async claim(args: { jarId: string; chain: ChainKey; hash: string; recipient: string; kind?: "tip" | "burn"; name?: string; message?: string; gate?: TipGate }): Promise<TipRow | null> {
       const t = now();
       let row = await find(db, args.jarId, args.chain, args.hash);
+      const gate = args.gate ?? "yes";
+      if (!row && gate === "no") return null;
       if (!row) {
         const { rows: counts } = await db.query<{ total: string; jar: string }>(
           "select count(*) as total, count(*) filter (where jar_id = $1) as jar from tips where status = 'pending'",
@@ -353,31 +376,40 @@ export function createTipService(deps: { db: Db; checker: TipChecker; prices: Pr
           throw new TipBusyError("Too many tips are waiting to be checked. Try again in a few minutes.");
         }
         const inserted = await db.query<TipRow>(
-          `insert into tips (jar_id, chain, tx_hash, status, to_address, name, message, received_at, pending_since, next_check_at, kind)
-           values ($1, $2, $3, 'pending', $4, $5, $6, $7, $7, $7, $8)
+          `insert into tips (jar_id, chain, tx_hash, status, to_address, name, message, received_at, pending_since, next_check_at, kind, owner_unchecked)
+           values ($1, $2, $3, 'pending', $4, $5, $6, $7, $7, $7, $8, $9)
            on conflict (jar_id, chain, tx_hash) do nothing returning *`,
-          [args.jarId, args.chain, args.hash, args.recipient, args.name ?? null, args.message ?? null, t, args.kind ?? "tip"],
+          [args.jarId, args.chain, args.hash, args.recipient, args.name ?? null, args.message ?? null, t, args.kind ?? "tip", gate === "unknown"],
         );
         if (inserted.rows[0]) return process(inserted.rows[0]);
         row = (await find(db, args.jarId, args.chain, args.hash))!;
       }
 
+      // Other text on a claim that is still open: neither text is shown.
+      const contest = async (r: TipRow, open: boolean): Promise<TipRow> => {
+        const bringsText = args.name !== undefined || args.message !== undefined;
+        const sameText = (args.name ?? null) === r.name && (args.message ?? null) === r.message;
+        if (!bringsText || sameText || r.text_contested || !open) return r;
+        const { rows } = await db.query<TipRow>("update tips set name = null, message = null, text_contested = true where id = $1 returning *", [r.id]);
+        return rows[0]!;
+      };
+
       if (row.status === "rejected" && row.retryable) {
+        if (gate === "no") {
+          // Refused for now, but it can be reopened once the jar takes beers: the same text rule
+          // applies, so a copycat's text cannot wait here for the tip to count.
+          const { rows } = await db.query<TipRow>("update tips set reason = $2 where id = $1 and status = 'rejected' returning *", [row.id, UNPROVEN_TIP_REASON]);
+          return contest(rows[0] ?? (await reload(row)), true);
+        }
         const { rows } = await db.query<TipRow>(
-          "update tips set status = 'pending', retryable = false, reason = null, check_count = 0, checked_at = null, pending_since = $2, next_check_at = $2 where id = $1 and status = 'rejected' returning *",
-          [row.id, t],
+          "update tips set status = 'pending', retryable = false, reason = null, check_count = 0, checked_at = null, pending_since = $2, next_check_at = $2, owner_unchecked = $3 where id = $1 and status = 'rejected' returning *",
+          [row.id, t, gate === "unknown"],
         );
         row = rows[0] ?? (await reload(row));
       }
 
-      const bringsText = args.name !== undefined || args.message !== undefined;
-      const sameText = (args.name ?? null) === row.name && (args.message ?? null) === row.message;
       const open = row.status === "pending" || (row.block_time !== null && t.getTime() <= new Date(row.block_time).getTime() + MESSAGE_GRACE_MS);
-      if (bringsText && !sameText && !row.text_contested && open) {
-        const { rows } = await db.query<TipRow>("update tips set name = null, message = null, text_contested = true where id = $1 returning *", [row.id]);
-        row = rows[0]!;
-      }
-      return process(row);
+      return process(await contest(row, open));
     },
 
     /** The claim for one transaction on a jar, checked again if due. */

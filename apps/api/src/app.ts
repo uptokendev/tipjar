@@ -237,7 +237,8 @@ export function createApp(deps: AppDeps) {
     return c.json({ error: "Something went wrong on our side" }, 500);
   });
 
-  app.get("/api/health", (c) => c.json({ ok: true, network: config.network }));
+  // xSignIn: "Prove with X" is set up here (X_CLIENT_ID); the jar editor only mentions it then.
+  app.get("/api/health", (c) => c.json({ ok: true, network: config.network, xSignIn: !!(config.x && deps.xOwner) }));
 
   /** A jar as the site and other services read it. Computed on every read, so a new proof shows by itself. */
   async function publicJar(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[]) {

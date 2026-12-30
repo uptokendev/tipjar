@@ -83,6 +83,8 @@ describe("X sign-in is off without X_CLIENT_ID", () => {
   it("no routes, and a stored approval opens nothing", async () => {
     await start({ x: false });
     await makeJar("acme");
+    // The jar editor reads this to leave X sign-in out of its text.
+    expect((await s!.call("GET", "/api/health")).body).toMatchObject({ ok: true, xSignIn: false });
     expect((await s!.call("GET", "/api/jars/acme/x")).status).toBe(404);
     expect((await startSignIn("acme", { version: 1 })).status).toBe(404);
     expect((await s!.app.request("/api/x/callback?code=c&state=acme.x")).status).toBe(404);
@@ -100,6 +102,7 @@ describe("X sign-in is off without X_CLIENT_ID", () => {
 describe("starting a sign-in", () => {
   it("shows the coin, the official X and the jar's version for the confirm screen", async () => {
     await start();
+    expect((await s!.call("GET", "/api/health")).body).toMatchObject({ ok: true, xSignIn: true });
     await makeJar("acme");
     expect(await xStatus("acme")).toEqual({ coin: { chain: "base", token: TOKEN }, version: 1, official: OFFICIAL, approval: null });
     s!.officialXs.set(COIN, { status: "failed", reason: "Solana RPC: https://secret-rpc.example answered 401" });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { missingSolanaWallets, solanaFirst, solanaWalletLabel } from "../src/wallet/names";
-import { missingSignatures, type WalletRef } from "../src/approval";
+import { missingSignatures, walletOnJar, type WalletRef } from "../src/approval";
 
 const oldEvm: WalletRef = { kind: "evm", address: "0x4203000000000000000000000000000000006022" };
 const newEvm: WalletRef = { kind: "evm", address: "0x4CB68C7e131Ef7855b2ceEe1B99Cc163DFD47810" };
@@ -43,5 +43,21 @@ describe("Solana wallet names", () => {
 
   it("links only the wallets this browser does not have", () => {
     expect(missingSolanaWallets(["MetaMask", "Solflare"]).map((w) => w.name)).toEqual(["Phantom", "Backpack"]);
+  });
+});
+
+describe("walletOnJar", () => {
+  const jar = { evm: { address: "0xAbC0000000000000000000000000000000000001" }, solana: { address: "So1anaKey" } };
+  it("accepts any shared EVM account, in any letter case", () => {
+    expect(walletOnJar(jar, ["0x0000000000000000000000000000000000000002", jar.evm.address.toLowerCase()], undefined)).toBe(true);
+  });
+  it("accepts the Solana key, exactly", () => {
+    expect(walletOnJar(jar, [], "So1anaKey")).toBe(true);
+    expect(walletOnJar(jar, [], "so1anakey")).toBe(false);
+  });
+  it("refuses other wallets and no wallet", () => {
+    expect(walletOnJar(jar, ["0x0000000000000000000000000000000000000002"], "Other")).toBe(false);
+    expect(walletOnJar(jar, [], undefined)).toBe(false);
+    expect(walletOnJar({}, [], undefined)).toBe(false);
   });
 });

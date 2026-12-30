@@ -14,9 +14,13 @@ import type { WalletContextState } from "@solana/wallet-adapter-react";
 export interface WalletApi {
   connectEvm(uid: string): void;
   disconnectEvm(): void;
+  /** Asks the connected wallet to show its account picker. */
+  switchEvmAccount(): void;
   signEvm(message: string, account: `0x${string}`): Promise<string>;
   connectSolana(name: string): void;
   disconnectSolana(): void;
+  /** Disconnects and connects the same wallet again: it gives the account now selected in it. */
+  reconnectSolana(): void;
   signSolana(message: Uint8Array): Promise<Uint8Array>;
   /** The connected Solana wallet, as the send functions take it. */
   solanaWallet(): Pick<WalletContextState, "publicKey" | "sendTransaction">;
@@ -29,6 +33,8 @@ export interface WalletState {
   api: WalletApi | null;
   evm: {
     address: `0x${string}` | undefined;
+    /** Every account the wallet lets this page use. */
+    addresses: readonly `0x${string}`[];
     isConnected: boolean;
     chainId: number | undefined;
     connecting: boolean;
@@ -47,7 +53,7 @@ export interface WalletState {
 let state: WalletState = {
   status: "idle",
   api: null,
-  evm: { address: undefined, isConnected: false, chainId: undefined, connecting: false, connectors: [], error: null },
+  evm: { address: undefined, addresses: [], isConnected: false, chainId: undefined, connecting: false, connectors: [], error: null },
   solana: { address: undefined, connected: false, connecting: false, wallets: [], error: null },
 };
 const listeners = new Set<() => void>();

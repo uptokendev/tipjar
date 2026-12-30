@@ -10,7 +10,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useAccount, useConnectors, WagmiProvider } from "wagmi";
-import { connect, disconnect, reconnect, signMessage } from "wagmi/actions";
+import { connect, disconnect, getAccount, reconnect, signMessage } from "wagmi/actions";
 import { rpcFor } from "../config";
 import { queryClient } from "../queryClient";
 import * as burn from "../send/burn";
@@ -18,7 +18,7 @@ import { friendlyError } from "../send/errors";
 import * as evmSend from "../send/evm";
 import * as solanaSend from "../send/solana";
 import { setWallets, type WalletApi } from "./store";
-import { CONNECT_TIMEOUT_MS, ConnectTimeout, DISCONNECT_TIMEOUT_MS, noAnswerEvm, noAnswerSolana, QR_TIMEOUT_MS, signWithin, withTimeout } from "./timeout";
+import { CONNECT_TIMEOUT_MS, ConnectTimeout, DISCONNECT_TIMEOUT_MS, noAnswerEvm, noAnswerSolana, QR_TIMEOUT_MS, SIGN_TIMEOUT_MS, signWithin, withTimeout } from "./timeout";
 import { reconnectable, wagmiConfig } from "./wagmi";
 
 let evmPending = false;
@@ -42,6 +42,31 @@ async function connectEvm(uid: string) {
   }
 }
 
+const CANNOT_SWITCH = "This wallet cannot switch accounts from here. Choose the account inside your wallet, or disconnect and connect it again.";
+
+async function switchEvmAccount() {
+  const { connector } = getAccount(wagmiConfig);
+  if (!connector || evmPending) return;
+  evmPending = true;
+  setWallets({ evm: { connecting: true, error: null } });
+  try {
+    const provider = (await connector.getProvider()) as { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
+    // MetaMask and others answer this with their account picker.
+    await withTimeout(provider.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] }), SIGN_TIMEOUT_MS);
+    // Not every wallet announces the change by itself.
+    const accounts = (await withTimeout(provider.request({ method: "eth_accounts" }), CONNECT_TIMEOUT_MS)) as string[];
+    if (accounts.length) connector.onAccountsChanged(accounts);
+  } catch (e) {
+    const code = (e as { code?: number }).code;
+    if (e instanceof ConnectTimeout) setWallets({ evm: { error: noAnswerEvm() } });
+    else if (code === -32002) setWallets({ evm: { error: "Your wallet already has a request open. Open the wallet, finish or close it, and try again." } });
+    else if (code !== 4001) setWallets({ evm: { error: CANNOT_SWITCH } });
+  } finally {
+    evmPending = false;
+    setWallets({ evm: { connecting: false } });
+  }
+}
+
 function EvmState() {
   const account = useAccount();
   const connectors = useConnectors();
@@ -49,13 +74,14 @@ function EvmState() {
     setWallets({
       evm: {
         address: account.address,
+        addresses: account.addresses ?? [],
         isConnected: account.isConnected,
         chainId: account.chainId,
         connectors: connectors.map((c) => ({ uid: c.uid, id: c.id, name: c.name, type: c.type, icon: c.icon })),
         ...(account.isConnected ? { error: null } : {}),
       },
     });
-  }, [account.address, account.isConnected, account.chainId, connectors]);
+  }, [account.address, account.addresses, account.isConnected, account.chainId, connectors]);
   return null;
 }
 
@@ -103,6 +129,16 @@ function SolanaState({ reset }: { reset: () => void }) {
   }, [address, sol.connected, connecting, sol.wallets]);
 
   useEffect(() => {
+    /** False when the wallet did not answer and the provider was rebuilt instead. */
+    const dropSolana = () =>
+      withTimeout(latest.current.disconnect(), DISCONNECT_TIMEOUT_MS).then(
+        () => true,
+        () => {
+          latest.current.select(null);
+          reset();
+          return false;
+        },
+      );
     const api: WalletApi = {
       connectEvm: (uid) => void connectEvm(uid),
       disconnectEvm: () => void disconnect(wagmiConfig).catch(() => {}),
@@ -112,11 +148,21 @@ function SolanaState({ reset }: { reset: () => void }) {
         latest.current.select(name as Parameters<typeof sol.select>[0]);
         setWanted({ name });
       },
-      disconnectSolana: () =>
-        void withTimeout(latest.current.disconnect(), DISCONNECT_TIMEOUT_MS).catch(() => {
-          latest.current.select(null);
-          reset();
-        }),
+      switchEvmAccount: () => void switchEvmAccount(),
+      disconnectSolana: () => void dropSolana(),
+      reconnectSolana: () => {
+        const name = latest.current.wallet?.adapter.name;
+        if (!name) return;
+        setWallets({ solana: { error: null } });
+        void dropSolana().then((dropped) => {
+          // The provider was rebuilt: the connect buttons are back, nothing left to do here.
+          if (!dropped) return;
+          setTimeout(() => {
+            latest.current.select(name);
+            setWanted({ name });
+          });
+        });
+      },
       signSolana: async (message) => {
         const sign = latest.current.signMessage;
         if (!sign) throw new Error("This Solana wallet cannot sign messages. Try Phantom, Solflare or Backpack.");

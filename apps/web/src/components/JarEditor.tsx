@@ -20,10 +20,12 @@ import {
   type JarBurn,
   type JarCoin,
   type ProofKind,
+  PROOF_TTL_SECONDS,
   walletsIntent,
 } from "@tipjar/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { missingSignatures, type WalletRef } from "../approval";
 import { checkSlug, createChallenge, createJar, getTokenInfo, LOGO_MAX_BYTES, updateJar, uploadLogo, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
@@ -43,6 +45,8 @@ interface SignedProof extends Proof {
   /** The jar name and the exact receiving wallets the signature is bound to. */
   slug: string;
   intent: string;
+  /** When the server stops taking it, by this computer's clock. */
+  until: number;
 }
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -82,6 +86,15 @@ export function JarEditor(props: Props) {
   const [created, setCreated] = useState<PublicJar | null>(null);
   // Only mention X sign-in when this instance has it set up and it works from this page (/api/health).
   const xSignIn = useXSignIn().on;
+
+  // A signature lasts 10 minutes: draw the page again when the next one runs out.
+  const [, setExpired] = useState(0);
+  useEffect(() => {
+    const next = Math.min(...proofs.map((p) => p.until).filter((t) => t > Date.now()));
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => setExpired((n) => n + 1), next - Date.now() + 50);
+    return () => clearTimeout(timer);
+  });
 
   // Suggest the slug from the name until the user edits it.
   useEffect(() => {
@@ -140,7 +153,7 @@ export function JarEditor(props: Props) {
   });
   const intentNow = walletsIntent(newWallets, burn, coin);
   // A signature names the wallets it was made for; after any wallet or network change it no longer counts.
-  const valid = (p: SignedProof) => p.slug === slug && p.intent === intentNow;
+  const valid = (p: SignedProof) => p.slug === slug && p.intent === intentNow && Date.now() < p.until;
   const proofFor = (kind: ProofKind, address: string) => proofs.find((p) => p.kind === kind && p.address === address && valid(p));
 
   async function chooseLogo(file: File | undefined) {
@@ -161,12 +174,13 @@ export function JarEditor(props: Props) {
     setError(null);
     setBusy(`sign-${kind}-${address}`);
     try {
-      if (kind === "evm" && evm.address !== address) throw new Error(`Switch your wallet to ${short(address)} to sign`);
+      if (kind === "evm" && !evm.addresses.includes(address as `0x${string}`)) throw new Error(`Switch your wallet to ${short(address)} to sign`);
       if (kind === "solana" && solana.address !== address) throw new Error(`Switch your Solana wallet to ${short(address)} to sign`);
       if (!hasWallet) throw new Error("Add a receiving wallet first");
       if (!api) throw new Error("Connect a wallet first");
       if (burnOn && !burn) throw new Error(burnError ?? "Fix the Buy & burn token first");
       if (coinInput && !coin) throw new Error(coinError ?? "Fix the coin first");
+      const until = Date.now() + PROOF_TTL_SECONDS * 1000;
       const ch = await createChallenge({ kind, address, action: props.mode, slug, wallets: newWallets, burn, coin, evmChainId: evm.chainId });
       let signature: string;
       if (kind === "evm") {
@@ -174,7 +188,7 @@ export function JarEditor(props: Props) {
       } else {
         signature = toBase64(await api.signSolana(new TextEncoder().encode(ch.message)));
       }
-      setProofs((ps) => [...ps.filter((p) => !(p.kind === kind && p.address === address)), { kind, address, slug, intent: intentNow, nonce: ch.nonce, signature }]);
+      setProofs((ps) => [...ps.filter((p) => !(p.kind === kind && p.address === address)), { kind, address, slug, intent: intentNow, nonce: ch.nonce, signature, until }]);
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -209,7 +223,8 @@ export function JarEditor(props: Props) {
     const wanted = new Set<string>([...(jar.wallets.evm ? [key("evm", jar.wallets.evm.address)] : []), ...(jar.wallets.solana ? [key("solana", jar.wallets.solana.address)] : [])]);
     // Send signatures for wallets on the new jar, plus (when editing) wallets on it now.
     const send = proofs.filter((p) => valid(p) && (wanted.has(key(p.kind, p.address)) || currentWallets.has(key(p.kind, p.address))));
-    if (send.length === 0) return setError(props.mode === "create" ? "Sign with each wallet first" : "Sign with a wallet that is on this jar now");
+    if (props.mode === "edit" && !send.some((p) => currentWallets.has(key(p.kind, p.address)))) return setError("Approve with one of the wallets that are on the jar now");
+    if (send.length === 0) return setError("Sign with each wallet first");
     setBusy("submit");
     try {
       if (props.mode === "create") {
@@ -265,27 +280,91 @@ export function JarEditor(props: Props) {
 
   const evmConnected = evm.isConnected && evm.address;
   const solConnected = solana.connected && solana.address;
-  const needOwnerSig = props.mode === "edit" && !proofs.some((p) => valid(p) && currentWallets.has(key(p.kind, p.address)));
-  // A wallet is connected, but none of the ones that may approve a change.
-  const connectedNow = [...(evm.address ? [key("evm", evm.address)] : []), ...(solana.address ? [key("solana", solana.address)] : [])];
-  const wrongAccount = connectedNow.length > 0 && !connectedNow.some((k) => currentWallets.has(k));
   const staleSignature = proofs.length > 0 && proofs.some((p) => !valid(p));
 
-  const walletStatus = (kind: ProofKind, address: string, forApproval = false) => {
-    const proven = proofFor(kind, address);
-    const isCurrent = currentWallets.has(key(kind, address));
-    if (proven) return <span className="ok">Signed</span>;
-    const connectedAs = kind === "evm" ? evm.address : solana.address;
+  const isConnected = (kind: ProofKind, address: string) => (kind === "evm" ? evm.addresses.includes(address as `0x${string}`) : solana.address === address);
+  const approved = [...currentWallets].some((k) => proofs.some((p) => valid(p) && key(p.kind, p.address) === k));
+  const signButton = (kind: ProofKind, address: string, label: string) => (
+    <button type="button" className="button secondary" disabled={!!busy || (props.mode === "create" && !slugStatus?.available)} onClick={() => sign(kind, address)}>
+      {busy === `sign-${kind}-${address}` ? "Check your wallet…" : label}
+    </button>
+  );
+
+  /** A wallet in the "receive beers" section: what it needs next. */
+  const walletStatus = (kind: ProofKind, address: string) => {
+    if (proofFor(kind, address)) return <span className="ok">Signed</span>;
     // Wallets already on the jar sign in the "Approve the change" box, not here.
-    if (props.mode === "edit" && isCurrent && !forApproval) return <span className="muted small">On the jar now</span>;
+    if (props.mode === "edit" && currentWallets.has(key(kind, address))) return <span className="muted small">On the jar now</span>;
     if (!hasWallet) return <span className="muted small">Add a receiving wallet first</span>;
-    if (connectedAs !== address) return <span className="muted small">Connect {short(address)} to sign</span>;
+    if (isConnected(kind, address)) return signButton(kind, address, "Sign to prove it is yours");
+    // The edit page shows how to get to this wallet under the line.
+    return props.mode === "edit" ? null : <span className="muted small">Connect {short(address)} to sign</span>;
+  };
+
+  /** How to get from what is connected to the wallet that has to sign. */
+  const reach = (kind: ProofKind, address: string) => {
+    if (!api) return kind === "evm" ? <EvmWalletButtons /> : <SolanaWalletButtons />;
+    const other = kind === "evm" ? evm.address : solana.address;
+    if (!other) return kind === "evm" ? <EvmWalletButtons /> : <SolanaWalletButtons />;
     return (
-      <button className="button secondary" disabled={!!busy || (props.mode === "create" && !slugStatus?.available)} onClick={() => sign(kind, address)}>
-        {busy === `sign-${kind}-${address}` ? "Check your wallet…" : "Sign to prove it is yours"}
-      </button>
+      <>
+        <div className="chips">
+          <button
+            type="button"
+            className="button secondary"
+            disabled={kind === "evm" ? evm.connecting : solana.connecting}
+            onClick={() => (kind === "evm" ? api.switchEvmAccount() : api.reconnectSolana())}
+          >
+            Switch to {short(address)}
+          </button>
+          <button type="button" className="link" onClick={() => (kind === "evm" ? api.disconnectEvm() : api.disconnectSolana())}>
+            Disconnect {short(other)}
+          </button>
+        </div>
+        <div className="hint">
+          {kind === "evm"
+            ? `In the wallet's window, choose ${short(address)}.`
+            : `Switch to ${short(address)} inside your wallet first, then press the button.`}
+        </div>
+        {kind === "evm" && evm.error && <div className="hint error" role="alert">{evm.error}</div>}
+        {kind === "solana" && solana.error && <div className="hint error" role="alert">{solana.error}</div>}
+      </>
     );
   };
+
+  /** A wallet in the "Approve the change" box. */
+  const approveLine = ({ kind, address }: WalletRef) => {
+    const signed = !!proofFor(kind, address);
+    const connected = isConnected(kind, address);
+    return (
+      <div className="wallet-box" key={key(kind, address)}>
+        <div className="row">
+          <span className="mono">{address}</span>
+          {signed ? (
+            <span className="ok">Signed</span>
+          ) : approved ? (
+            <span className="muted small">Not needed</span>
+          ) : !hasWallet ? (
+            <span className="muted small">Add a receiving wallet first</span>
+          ) : connected ? (
+            signButton(kind, address, "Sign to approve")
+          ) : null}
+        </div>
+        {!signed && !approved && hasWallet && !connected && reach(kind, address)}
+      </div>
+    );
+  };
+
+  const walletRefs = (wallets: Jar["wallets"]): WalletRef[] => [
+    ...(wallets.evm ? [{ kind: "evm" as const, address: wallets.evm.address }] : []),
+    ...(wallets.solana ? [{ kind: "solana" as const, address: wallets.solana.address }] : []),
+  ];
+  const currentRefs = walletRefs(initial?.wallets ?? {});
+  const missing = props.mode === "edit" ? missingSignatures(currentRefs, walletRefs(newWallets), (w) => !!proofFor(w.kind, w.address)) : [];
+  const bothChange = props.mode === "edit" && !!initial?.wallets.evm && !!initial.wallets.solana && !!evmWallet && !!solWallet && evmWallet.address !== initial.wallets.evm.address && solWallet.address !== initial.wallets.solana.address;
+  /** Under a new wallet on the edit page: the way to it, when another account is connected. */
+  const reachNew = (kind: ProofKind, address: string) =>
+    props.mode === "edit" && hasWallet && !currentWallets.has(key(kind, address)) && !proofFor(kind, address) && !isConnected(kind, address) && reach(kind, address);
 
   return (
     <div className="editor">
@@ -293,8 +372,8 @@ export function JarEditor(props: Props) {
         <h1>{props.mode === "create" ? "Make your own jar" : `Change ${initial!.name}`}</h1>
         {props.mode === "edit" && (
           <p className="muted">
-            Sign with a wallet that is on this jar now. A wallet you add must sign too. If you change a receiving wallet, the jar
-            page shows a warning for 7 days.
+            One wallet that is on this jar now approves the change. A wallet you add signs once too. If you change a receiving wallet,
+            the jar page shows a warning for 7 days.
           </p>
         )}
         <label className="field">
@@ -372,7 +451,10 @@ export function JarEditor(props: Props) {
 
       <div className="card">
         <h2>Wallets that receive beers</h2>
-        <p className="muted small">Add at least one. Beers go straight to these wallets. Each wallet signs one free message to prove it is yours.</p>
+        <p className="muted small">
+          Add at least one. Beers go straight to these wallets.{" "}
+          {props.mode === "create" ? "Each wallet signs one free message to prove it is yours." : "New wallets: each signs once to prove it is yours. Signing is free."}
+        </p>
         {props.mode === "edit" && props.jar.ownerProof === "x" && props.jar.ownerX && (
           <div className="hint">
             @{props.jar.ownerX} approved this jar on X. If you change its wallets or its coin, beers close until @{props.jar.ownerX} proves it again.
@@ -386,6 +468,7 @@ export function JarEditor(props: Props) {
               <span className="mono">{evmWallet.address}</span>
               {walletStatus("evm", evmWallet.address)}
             </div>
+            {reachNew("evm", evmWallet.address)}
             <div className="checks">
               {EVM_CHAIN_KEYS.map((c) => (
                 <label key={c}>
@@ -416,7 +499,7 @@ export function JarEditor(props: Props) {
         ) : (
           <EvmWalletButtons />
         )}
-        {evmWallet && evmConnected && evm.address !== evmWallet.address && !proofFor("evm", evmWallet.address) && (
+        {props.mode === "create" && evmWallet && evmConnected && evm.address !== evmWallet.address && !proofFor("evm", evmWallet.address) && (
           <div className="hint">
             Connected: {short(evm.address!)}.{" "}
             <button className="link" onClick={() => api?.disconnectEvm()}>
@@ -432,6 +515,7 @@ export function JarEditor(props: Props) {
               <span className="mono">{solWallet.address}</span>
               {walletStatus("solana", solWallet.address)}
             </div>
+            {reachNew("solana", solWallet.address)}
             <button className="link" onClick={() => setSolWallet(null)}>
               Remove this wallet
             </button>
@@ -530,38 +614,26 @@ export function JarEditor(props: Props) {
       {props.mode === "edit" && (
         <div className="card">
           <h2>Approve the change</h2>
+          <div className="label">Wallets on the jar now: one of them approves</div>
           <p className="muted small">
-            Sign with one wallet that is on this jar now. The message lists the wallets the jar will have, so make your wallet
-            changes above first.
+            One of these wallets must approve. You only need one. The message lists the wallets the jar will have, so make your
+            wallet changes above first.
           </p>
-          {initial!.wallets.evm && (
-            <div className="wallet-box">
-              <div className="row">
-                <span className="mono">{initial!.wallets.evm.address}</span>
-                {walletStatus("evm", initial!.wallets.evm.address, true)}
-              </div>
-            </div>
-          )}
-          {initial!.wallets.solana && (
-            <div className="wallet-box">
-              <div className="row">
-                <span className="mono">{initial!.wallets.solana.address}</span>
-                {walletStatus("solana", initial!.wallets.solana.address, true)}
-              </div>
-            </div>
-          )}
-          {needOwnerSig && (
-            <div className="hint">
-              {wrongAccount
-                ? "To approve, switch your wallet to one of these accounts. Your other signatures stay as long as you do not reload this page."
-                : "Connect one of these wallets in your wallet app to sign."}
-            </div>
-          )}
+          {currentRefs.map(approveLine)}
+          <p className="muted small">Your other signatures stay as long as you do not reload this page. A signature lasts 10 minutes.</p>
         </div>
       )}
 
       <div className="card">
-        <button className="button primary" disabled={!!busy || uploading || (props.mode === "create" && !slugStatus?.available)} onClick={submit}>
+        {missing.length > 0 && (
+          <ul className="still-needed" aria-live="polite">
+            {missing.map((m) => (
+              <li key={m}>Still needed: {m}</li>
+            ))}
+          </ul>
+        )}
+        {bothChange && missing.length > 0 && <div className="hint">Your wallets are in different browsers? Change one wallet, save, then change the other.</div>}
+        <button className="button primary" disabled={!!busy || uploading || missing.length > 0 || (props.mode === "create" && !slugStatus?.available)} onClick={submit}>
           {busy === "submit" ? "Saving…" : props.mode === "create" ? "Create the jar" : "Save changes"}
         </button>
         {error && <div className="hint error">{error}</div>}

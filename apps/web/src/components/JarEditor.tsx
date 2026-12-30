@@ -36,7 +36,7 @@ import { ShareJar } from "./ShareJar";
 import { TipMessages } from "./TipMessages";
 import { VerifyJar } from "./VerifyJar";
 import { EvmWalletButtons, SolanaWalletButtons } from "./WalletButtons";
-import { useXSignIn } from "./XCheck";
+import { useXSignIn, XLinkCard } from "./XCheck";
 
 type Props = { mode: "create" } | { mode: "edit"; jar: PublicJar };
 
@@ -88,7 +88,7 @@ export function JarEditor(props: Props) {
   const [slugStatus, setSlugStatus] = useState<{ available: boolean; reason?: string } | null>(null);
   const [created, setCreated] = useState<PublicJar | null>(null);
   // Only mention X sign-in when this instance has it set up and it works from this page (/api/health).
-  const xSignIn = useXSignIn().on;
+  const { on: xSignIn, link: xBadge } = useXSignIn();
 
   // A signature lasts 10 minutes: draw the page again when the next one runs out.
   const [, setExpired] = useState(0);
@@ -276,6 +276,7 @@ export function JarEditor(props: Props) {
         </div>
         <ShareJar jar={created} />
         <div className="editor">
+          {!jarCoin(created) && <XLinkCard slug={created.slug} name={created.name} savedLink={created.links?.x ?? ""} />}
           <VerifyJar jar={created} />
         </div>
       </>
@@ -489,6 +490,7 @@ export function JarEditor(props: Props) {
           <span>X</span>
           <input value={x} onChange={(e) => setX(e.target.value)} placeholder="https://x.com/…" spellCheck={false} />
         </label>
+        {props.mode === "create" && xBadge && !coinOn && !burnOn && <p className="muted small">After creating, sign in with this X account to get the ✓ X badge.</p>}
         <label className="field">
           <span>GitHub</span>
           <input value={github} onChange={(e) => setGithub(e.target.value)} placeholder="https://github.com/…" spellCheck={false} />
@@ -710,6 +712,7 @@ export function JarEditor(props: Props) {
 
       {props.mode === "edit" && (
         <>
+          {!jarCoin(props.jar) && <XLinkCard slug={props.jar.slug} name={props.jar.name} savedLink={props.jar.links?.x ?? ""} link={x} />}
           <VerifyJar jar={props.jar} />
           <TipMessages jar={props.jar} />
           <h2 className="section-title">Share your jar</h2>

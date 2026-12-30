@@ -10,7 +10,8 @@ export const API_URL = (
 
 /** A website or GitHub repo that has proven, with a file, that this jar is theirs. */
 export interface PublicVerification {
-  kind: "domain" | "github";
+  /** "x": the X account in the jar's X link approved it (jars without a coin); label "@handle". */
+  kind: "domain" | "github" | "x";
   label: string;
   url: string;
   verifiedAt: string;
@@ -60,6 +61,26 @@ export async function getXStatus(slug: string): Promise<XStatus | null> {
   }
 }
 
+export type XLinkLapseReason = "wallets_changed" | "link_changed" | "coin_added" | "handle_changed" | "unreadable";
+
+/** The X badge of a jar without a coin: the handle in its X link and this jar's approval. */
+export interface XLinkStatus {
+  handle: string | null;
+  version: number;
+  wallets: XStatus["wallets"];
+  approval: { handle: string; approvedAt: string; live: boolean; lapseReason: XLinkLapseReason | null } | null;
+}
+
+/** null: the badge is off on this site, or the jar names a coin. */
+export async function getXLinkStatus(slug: string): Promise<XLinkStatus | null> {
+  try {
+    return await request<XLinkStatus>("GET", `/api/jars/${encodeURIComponent(slug)}/x-link`);
+  } catch (e) {
+    if (e instanceof ApiCallError && e.status === 404) return null;
+    throw e;
+  }
+}
+
 /** What this instance has switched on. */
 export interface Health {
   ok: boolean;
@@ -68,6 +89,8 @@ export interface Health {
   xSignIn?: boolean;
   /** Where X sends the browser back after sign-in (PUBLIC_URL/api/x/callback). */
   xCallback?: string | null;
+  /** The X badge for jars without a coin is on (X_BEARER_TOKEN on the API). */
+  xLink?: boolean;
 }
 
 /**

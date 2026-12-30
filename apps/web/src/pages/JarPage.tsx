@@ -8,7 +8,7 @@ import { NETWORK } from "../config";
 import { compactUnits, dollars, TipFeed, useTips } from "../components/TipFeed";
 import { TipForm } from "../components/TipForm";
 import { JarLogo } from "../components/JarLogo";
-import { XApprovedPill, XCheck, XResultBanner } from "../components/XCheck";
+import { XApprovedPill, XCheck, XLinkResultBanner, XResultBanner } from "../components/XCheck";
 import { loadWallets } from "../wallet/store";
 
 const DAY = 86_400_000;
@@ -105,8 +105,8 @@ export function JarPage({
                 {ownerX && <XApprovedPill handle={ownerX} />}
                 {verified?.length ? (
                   verified.map((v) => (
-                    <a key={v.kind} className="pill pill-ok" href={v.url} target="_blank" rel="noreferrer noopener" title={`${v.label} lists this jar and its wallets in its tipjar.json file`}>
-                      ✓ Verified {v.label}
+                    <a key={v.kind} className="pill pill-ok" href={v.url} target="_blank" rel="noreferrer noopener" title={v.kind === "x" ? `The X account ${v.label} approved this jar and its wallets` : `${v.label} lists this jar and its wallets in its tipjar.json file`}>
+                      {v.kind === "x" ? `✓ ${v.label} on X` : `✓ Verified ${v.label}`}
                     </a>
                   ))
                 ) : (
@@ -143,6 +143,7 @@ export function JarPage({
         )}
       </div>
       <div className="jar-buy">
+        {jar.slug !== "preview" && !coin && <XLinkResultBanner slug={jar.slug} />}
         {jar.slug !== "preview" && coin && <XResultBanner slug={jar.slug} open={!!tipsAllowed} approvedBy={ownerX ?? null} />}
         {changedDaysAgo !== null && changedDaysAgo < 7 && (
           <div className="card warn-card">
@@ -177,7 +178,7 @@ export function JarPage({
         {jar.slug !== "preview" && <TipFeed slug={jar.slug} />}
         <div className="card small muted wallets">
           <div>Wallets of this jar:</div>
-          {jar.slug !== "preview" && !verified?.length && (
+          {jar.slug !== "preview" && !verified?.some((v) => v.kind !== "x") && (
             <div>This jar is not linked to a website or GitHub repo yet. If you know the project, check these addresses with them before you buy a beer.</div>
           )}
           {jar.wallets.solana && (

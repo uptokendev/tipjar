@@ -28,6 +28,8 @@
  *   GET  /api/jars/:slug/x            the X check of a coin jar: the coin's official X, the approval
  *   POST /api/x/start                 Sign in with X to approve a coin jar (form post from the jar page)
  *   GET  /api/x/callback              X sends the browser back here
+ *   GET  /api/jars/:slug/x-link       the X badge of a jar without a coin (xlink.ts); the same
+ *                                     start and callback, with purpose=link
  *
  * A jar that names a coin (`coin`, or a Buy & burn token) takes plain beers only once the owner
  * registry names one of its wallets as that coin's owner, or the coin's official X account
@@ -103,6 +105,7 @@ import type { OwnerAnswer } from "./owners.js";
 import type { KnownXApproval, VerificationRow, VerificationService } from "./verifications.js";
 import type { XApprovals } from "./xapprovals.js";
 import type { XOwner } from "./xowner.js";
+import { lapseChangedLink, type XLinkRow, type XLinks } from "./xlink.js";
 import { clearSignInCookie } from "./xauth.js";
 
 export class ApiError extends Error {
@@ -127,6 +130,8 @@ export interface AppDeps {
   /** "Prove with X" (config.x set): the sign-in, and the approvals it stores. */
   xOwner?: XOwner;
   xApprovals?: XApprovals;
+  /** The X badge of jars without a coin (X_BEARER_TOKEN set). */
+  xLinks?: XLinks;
 }
 
 interface ProofInput {
@@ -188,7 +193,7 @@ export function createApp(deps: AppDeps) {
   const now = deps.now ?? (() => new Date());
   const limiter = deps.limiter ?? new RateLimiter();
   const rpcProxy = deps.rpcProxy ?? createRpcProxy({ network: config.network, overrides: config.rpcOverrides });
-  const share = deps.share ?? createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now });
+  const share = deps.share ?? createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now, xLinks: deps.xLinks });
   const app = new Hono();
 
   app.use(
@@ -244,17 +249,25 @@ export function createApp(deps: AppDeps) {
   // origin and its API on that host, since the sign-in cookie must reach the callback.
   app.get("/api/health", (c) => {
     const x = config.x && deps.xOwner ? config.x : undefined;
-    return c.json({ ok: true, network: config.network, xSignIn: !!x, xCallback: x?.redirectUri ?? null });
+    // xLink: the X badge for jars without a coin is on (only said when it is), and how its
+    // daily read of X is doing: a dead X_BEARER_TOKEN or no credits shows as failingSince.
+    return c.json({ ok: true, network: config.network, xSignIn: !!x, xCallback: x?.redirectUri ?? null, ...(x && deps.xLinks?.enabled ? { xLink: true, xLinkRecheck: deps.xLinks.health() } : {}) });
   });
 
   /** A jar as the site and other services read it. Computed on every read, so a new proof shows by itself. */
-  async function publicJar(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[], x?: KnownXApproval) {
+  async function publicJar(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[], x?: KnownXApproval, links?: Map<string, XLinkRow>) {
     rows ??= (await verifications.rowsForJars([row.id])).get(String(row.id))!;
-    const [verified, burnProof, owner] = await Promise.all([
+    links ??= config.x ? await deps.xLinks?.liveForJars([row]) : undefined;
+    const link = links?.get(String(row.id));
+    const [places, burnProof, owner] = await Promise.all([
       verifications.publicFor(row, rows),
       verifications.burnProof(row, answer, rows, x),
       verifications.ownerProof(row, answer, x),
     ]);
+    // The X badge of a jar without a coin sits with the website and GitHub ones.
+    const verified = link
+      ? [...places, { kind: "x" as const, label: `@${link.handle}`, url: `https://x.com/${link.handle}`, verifiedAt: new Date(link.approved_at).toISOString() }]
+      : places;
     // No networks: the jar switched plain tips off itself. With a coin: only for its owner, as
     // the registry knows it or as the coin's X account approved. A tipjar.json does not prove that.
     const jar = rowToJar(row);
@@ -272,8 +285,12 @@ export function createApp(deps: AppDeps) {
 
   /** Several jars at once: the verification rows and X approvals of all of them, one query each. */
   async function publicJars(rows: JarRow[], answer?: OwnerAnswer) {
-    const [checks, xLive] = await Promise.all([verifications.rowsForJars(rows.map((r) => r.id)), deps.xApprovals?.liveForJars(rows)]);
-    return Promise.all(rows.map((r) => publicJar(r, answer, checks.get(String(r.id)), xLive ? (xLive.get(String(r.id)) ?? null) : undefined)));
+    const [checks, xLive, links] = await Promise.all([
+      verifications.rowsForJars(rows.map((r) => r.id)),
+      deps.xApprovals?.liveForJars(rows),
+      config.x ? deps.xLinks?.liveForJars(rows) : undefined,
+    ]);
+    return Promise.all(rows.map((r) => publicJar(r, answer, checks.get(String(r.id)), xLive ? (xLive.get(String(r.id)) ?? null) : undefined, links ?? new Map())));
   }
 
   // No signature: which wallets a jar pays is public already (on its page).
@@ -333,6 +350,17 @@ export function createApp(deps: AppDeps) {
     return c.json(status);
   });
 
+  app.get("/api/jars/:slug/x-link", async (c) => {
+    limit(c, "read", 600, 60_000);
+    if (!xOwner) throw xOff();
+    const row = await getJar(db, c.req.param("slug").toLowerCase());
+    if (!row) throw new ApiError(404, "There is no jar with that name");
+    const status = await xOwner.linkStatus(row);
+    if (!status) throw new ApiError(404, "This jar cannot get the X badge");
+    c.header("cache-control", "no-store");
+    return c.json(status);
+  });
+
   // A form post from the jar page's confirm screen (a top-level navigation, so the cookie is set
   // and the browser follows to X). Only this site's own pages (PUBLIC_URL, not every WEB_ORIGINS
   // entry): another page cannot send a visitor straight to X with our app, past the screen that
@@ -347,7 +375,10 @@ export function createApp(deps: AppDeps) {
     if (!limiter.take(`x-start:${clientIp(c)}`, 10, 10 * 60_000)) return c.redirect(xOwner.resultUrl(`${slug}.`, "busy"), 303);
     const row = SLUG_RE.test(slug) ? await getJar(db, slug) : null;
     if (!row || !Number.isInteger(version)) throw new ApiError(404, "There is no jar with that name");
-    const next = await xOwner.start(row, version);
+    // purpose=link: the X badge of a jar without a coin. Else the coin check.
+    const link = form.purpose === "link";
+    if (link && !deps.xLinks?.enabled) throw xOff();
+    const next = link ? xOwner.startLink(row, version) : await xOwner.start(row, version);
     c.header("cache-control", "no-store");
     if (next.cookie) c.header("set-cookie", next.cookie);
     return c.redirect(next.location, 303);
@@ -654,6 +685,7 @@ export function createApp(deps: AppDeps) {
       const updated = await updateJar(q, current.id, current.version, jar, now(), walletsChanged);
       if (!updated) throw new ApiError(409, "This jar changed while you were editing. Reload and try again.");
       await saveProofs(q, current.id, proofs);
+      await lapseChangedLink(q, current.id, rowToJar(locked), jar, now());
       const oldLogo = logoId(current.logo_url);
       if (oldLogo && current.logo_url !== updated.logo_url) await releaseLogo(q, oldLogo);
       return updated;

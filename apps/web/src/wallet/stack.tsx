@@ -18,6 +18,7 @@ import * as burn from "../send/burn";
 import { friendlyError } from "../send/errors";
 import * as evmSend from "../send/evm";
 import * as solanaSend from "../send/solana";
+import { forget, recall, remember } from "./remember";
 import { setWallets, type WalletApi } from "./store";
 import { CONNECT_TIMEOUT_MS, ConnectTimeout, DISCONNECT_TIMEOUT_MS, noAnswerEvm, noAnswerSolana, QR_TIMEOUT_MS, SIGN_TIMEOUT_MS, signWithin, withTimeout } from "./timeout";
 import { reconnectable, wagmiConfig } from "./wagmi";
@@ -25,6 +26,27 @@ import { reconnectable, wagmiConfig } from "./wagmi";
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 let evmPending = false;
+/** The Solana wallet of the last page is restored once, and not over a wallet the visitor pressed. */
+let solanaRestoreDone = false;
+
+/** Only Wallet Standard wallets can be asked silently. Solflare's own adapter and the mobile one open a window. */
+const restorable = (adapter: object) => (adapter as { standard?: boolean }).standard === true;
+
+/** The EVM wallet used before, without any window. Forgotten when it does not come back. */
+async function restoreEvm() {
+  if (!recall("evm")) return;
+  // Not over a wallet the visitor connected meanwhile.
+  const forgetUnlessConnected = () => getAccount(wagmiConfig).isConnected || forget("evm");
+  try {
+    const restored = await withTimeout(reconnect(wagmiConfig, { connectors: reconnectable() }), CONNECT_TIMEOUT_MS);
+    if (!restored.length) forgetUnlessConnected();
+  } catch {
+    forgetUnlessConnected();
+  }
+  // Said here, together with `restoring`, so nobody sees "restored" before the account.
+  const { address, isConnected } = getAccount(wagmiConfig);
+  setWallets({ evm: { restoring: false, address, isConnected } });
+}
 
 async function connectEvm(uid: string) {
   const connector = wagmiConfig.connectors.find((c) => c.uid === uid);
@@ -74,6 +96,7 @@ function EvmState() {
   const account = useAccount();
   const connectors = useConnectors();
   useEffect(() => {
+    if (account.isConnected && account.connector) remember("evm", account.connector.id);
     setWallets({
       evm: {
         address: account.address,
@@ -118,6 +141,50 @@ function SolanaState({ reset }: { reset: () => void }) {
       .finally(() => setAttempting(false));
   }, [wanted, sol, reset]);
 
+  useEffect(() => {
+    if (!sol.connected || !sol.wallet) return;
+    if (restorable(sol.wallet.adapter)) remember("solana", sol.wallet.adapter.name);
+    else forget("solana");
+  }, [sol.connected, sol.wallet]);
+
+  // Restore the wallet of the last page: select it, then ask it silently (it shows nothing).
+  const [restoring, setRestoring] = useState<string | null>(null);
+  useEffect(() => {
+    const name = solanaRestoreDone ? null : recall("solana");
+    if (!name || sol.connected) return;
+    // Wallets announce themselves a moment after the page loads.
+    const found = sol.wallets.find((w) => w.adapter.name === name && restorable(w.adapter) && w.readyState === WalletReadyState.Installed);
+    if (!found) return;
+    solanaRestoreDone = true;
+    setRestoring(name);
+    latest.current.select(found.adapter.name);
+  }, [sol.wallets, sol.connected]);
+
+  // Gone from this browser: stop fetching the wallet code for it on every page.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!solanaRestoreDone && recall("solana")) forget("solana");
+    }, CONNECT_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const adapter = sol.wallet?.adapter;
+  useEffect(() => {
+    if (!restoring || adapter?.name !== restoring) return;
+    setRestoring(null);
+    setAttempting(true);
+    // After this commit, so the provider is listening when the wallet answers at once.
+    const connect = new Promise((r) => setTimeout(r)).then(() => adapter.autoConnect());
+    withTimeout(connect, CONNECT_TIMEOUT_MS)
+      .catch((e) => {
+        // No message: the visitor did not ask for anything. "Connect wallet" shows again.
+        forget("solana");
+        latest.current.select(null);
+        if (e instanceof ConnectTimeout) reset();
+      })
+      .finally(() => setAttempting(false));
+  }, [restoring, adapter, reset]);
+
   const address = sol.connected ? sol.publicKey?.toBase58() : undefined;
   const connecting = attempting || sol.connecting;
   const name = sol.connected ? sol.wallet?.adapter.name : undefined;
@@ -150,15 +217,22 @@ function SolanaState({ reset }: { reset: () => void }) {
       );
     const api: WalletApi = {
       connectEvm: (uid) => void connectEvm(uid),
-      disconnectEvm: () => void disconnect(wagmiConfig).catch(() => {}),
+      disconnectEvm: () => {
+        forget("evm");
+        void disconnect(wagmiConfig).catch(() => {});
+      },
       signEvm: (message, account) => signWithin(signMessage(wagmiConfig, { message, account })),
       connectSolana: (name) => {
+        solanaRestoreDone = true;
         setWallets({ solana: { error: null } });
         latest.current.select(name as Parameters<typeof sol.select>[0]);
         setWanted({ name });
       },
       switchEvmAccount: () => void switchEvmAccount(),
-      disconnectSolana: () => void dropSolana(),
+      disconnectSolana: () => {
+        forget("solana");
+        void dropSolana();
+      },
       reconnectSolana: () => {
         const name = latest.current.wallet?.adapter.name;
         if (!name) return;
@@ -189,22 +263,23 @@ function SolanaState({ reset }: { reset: () => void }) {
   return null;
 }
 
+/** Without this the provider opens a wallet's website by itself when the wallet is not ready. */
+const logWalletError = (error: unknown) => console.error(error);
+
 function Stack() {
   const [generation, setGeneration] = useState(0);
   const reset = useRef(() => setGeneration((g) => g + 1)).current;
   // Solflare's extension does not always announce itself through the Wallet Standard. Where it
   // does, the announced wallet replaces this one. A new one per generation: a stuck connect goes.
   const wallets = useMemo(() => [new SolflareWalletAdapter()], [generation]);
-  useEffect(() => {
-    void reconnect(wagmiConfig, { connectors: reconnectable() });
-  }, []);
+  useEffect(() => void restoreEvm(), []);
   return (
     <WagmiProvider config={wagmiConfig} reconnectOnMount={false}>
       <QueryClientProvider client={queryClient}>
         <EvmState />
         <ConnectionProvider endpoint={rpcFor("solana")}>
           {/* Phantom, Backpack and others register themselves (Wallet Standard). */}
-          <WalletProvider key={generation} wallets={wallets} autoConnect={false}>
+          <WalletProvider key={generation} wallets={wallets} autoConnect={false} onError={logWalletError}>
             <SolanaState reset={reset} />
           </WalletProvider>
         </ConnectionProvider>
@@ -214,6 +289,7 @@ function Stack() {
 }
 
 export function start() {
+  if (recall("evm")) setWallets({ evm: { restoring: true } });
   // A crash inside the wallet code must not leave the buttons on "Loading wallets…" for good.
   createRoot(document.createElement("div"), {
     onUncaughtError: (error) => {

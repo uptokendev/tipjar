@@ -1,7 +1,7 @@
 import { explorerAddressUrl, networkInfo, type Jar } from "@tipjar/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { getHealth, getXStatus, xSignInWorks, xStartUrl, type NoXReason, type XLapseReason, type XStatus } from "../api";
+import { getHealth, getJar, getXLinkStatus, getXStatus, xSignInWorks, xStartUrl, type NoXReason, type XLapseReason, type XLinkLapseReason, type XLinkStatus, type XStatus } from "../api";
 import { NETWORK } from "../config";
 
 const HANDLE = /^[A-Za-z0-9_]{1,15}$/;
@@ -101,9 +101,10 @@ export function XResultBanner({ slug, open, approvedBy }: { slug: string; open: 
 const sourceText = (s: "metadata" | "dexscreener") => (s === "metadata" ? "the coin's own token data" : "the coin's DexScreener profile");
 
 /** Is X sign-in on, and can it finish from this page (xSignInWorks)? */
-export function useXSignIn(): { loading: boolean; on: boolean } {
+export function useXSignIn(): { loading: boolean; on: boolean; link: boolean } {
   const q = useQuery({ queryKey: ["health"], queryFn: getHealth, staleTime: 10 * 60_000, retry: 1 });
-  return { loading: q.isLoading, on: xSignInWorks(q.data) };
+  const on = xSignInWorks(q.data);
+  return { loading: q.isLoading, on, link: on && !!q.data?.xLink };
 }
 
 /** A coin jar whose beers are closed: who can open them with X, and the button to do it. */
@@ -151,6 +152,149 @@ export function XCheck({ jar, symbol, fallback }: { jar: Jar; symbol: string | n
         <p className="small">Could not read this coin's X account just now. Beers stay closed. Reload the page to try again.</p>
       )}
       {burnNote}
+    </div>
+  );
+}
+
+const LINK_LAPSED: Record<XLinkLapseReason, (h: string) => string> = {
+  wallets_changed: (h) => `@${h} approved this jar, but its wallets changed after that.`,
+  link_changed: (h) => `@${h} approved this jar, but its X link changed after that.`,
+  coin_added: (h) => `@${h} approved this jar, but it names a coin now.`,
+  handle_changed: (h) => `@${h} approved this jar, but that X account changed its name after that.`,
+  unreadable: (h) => `@${h} approved this jar, but that X account could not be read for 3 days.`,
+};
+
+/**
+ * The X badge of a jar without a coin, for its owner (edit page and after create).
+ * `link`: what the form's X field holds now; the badge goes by the saved one.
+ */
+export function XLinkCard({ slug, name, savedLink, link = savedLink }: { slug: string; name: string; savedLink: string; link?: string }) {
+  const x = useXSignIn();
+  const q = useQuery({ queryKey: ["x-link", slug], queryFn: () => getXLinkStatus(slug), staleTime: 60_000, retry: 1, enabled: x.link });
+  const [confirming, setConfirming] = useState(false);
+  if (!x.link || !q.data) return null;
+  const { handle, approval } = q.data;
+  return (
+    <div className="card x-link-card">
+      <h2>X badge</h2>
+      {approval?.live ? (
+        <p>This jar shows ✓ @{approval.handle} on X.</p>
+      ) : (
+        approval?.lapseReason && <p className="small">{LINK_LAPSED[approval.lapseReason](approval.handle)}</p>
+      )}
+      {link.trim() !== savedLink.trim() ? (
+        <p className="small">Save your changes first. The badge goes by the X link saved on the jar.</p>
+      ) : !handle ? (
+        <p className="small">Add your X profile link (x.com/yourname) to get the X badge.</p>
+      ) : (
+        !approval?.live && (
+          <>
+            <p className="muted small">
+              Sign in with @{handle} and this jar shows ✓ @{handle} on X. Anyone can start, only @{handle} can finish.
+            </p>
+            <button
+              type="button"
+              className="button dark"
+              disabled={q.isFetching}
+              onClick={async () => {
+                // Read the jar again first: the screen shows the wallets as they are now.
+                const fresh = await q.refetch();
+                if (fresh.isSuccess && fresh.data?.handle) setConfirming(true);
+              }}
+            >
+              <XLogo /> Prove with X
+            </button>
+            {confirming && <XLinkConfirm slug={slug} name={name} status={q.data} handle={handle} onClose={() => setConfirming(false)} />}
+          </>
+        )
+      )}
+    </div>
+  );
+}
+
+function XLinkConfirm({ slug, name, status, handle, onClose }: { slug: string; name: string; status: XLinkStatus; handle: string; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    return () => d?.close();
+  }, []);
+  const { solana, evm } = status.wallets;
+  return (
+    <dialog ref={ref} className="x-confirm" aria-labelledby="x-link-title" onClose={onClose} onCancel={onClose}>
+      <div className="x-confirm-body">
+        <h2 id="x-link-title">Prove this jar with X</h2>
+        <dl className="x-facts">
+          <dt>Jar</dt>
+          <dd>{name}</dd>
+          <dt>X account</dt>
+          <dd>
+            <a href={`https://x.com/${handle}`} target="_blank" rel="noreferrer noopener">
+              @{handle}
+            </a>
+          </dd>
+          <dt>Wallets that receive beers</dt>
+          <dd>
+            {solana && (
+              <div>
+                Solana: <span className="mono">{solana.address}</span>
+              </div>
+            )}
+            {evm && (
+              <div>
+                {evm.chains.map((c) => networkInfo(c, NETWORK).name).join(", ")}: <span className="mono">{evm.address}</span>
+              </div>
+            )}
+          </dd>
+        </dl>
+        <p className="x-confirm-warn">If you are @{handle}, this jar will show ✓ @{handle} on X.</p>
+        <p className="muted small">
+          X asks you to sign in and lets this site read your account. We keep your X account number and username for this badge. Nothing is posted. Finish in this browser. Changing this jar's
+          wallets or X link later removes the badge.
+        </p>
+        <form method="post" action={xStartUrl()} className="x-confirm-actions">
+          <input type="hidden" name="slug" value={slug} />
+          <input type="hidden" name="version" value={status.version} />
+          <input type="hidden" name="purpose" value="link" />
+          <button type="submit" className="button primary">
+            Sign in with X as @{handle}
+          </button>
+          <button type="button" className="button" onClick={onClose}>
+            Cancel
+          </button>
+        </form>
+      </div>
+    </dialog>
+  );
+}
+
+/** The result of an X badge sign-in, on the jar page of a jar without a coin. */
+export function XLinkResultBanner({ slug }: { slug: string }) {
+  const { params, dismiss } = useXResult();
+  const jar = useQuery({ queryKey: ["jar", slug], queryFn: () => getJar(slug), enabled: !!params });
+  const status = useQuery({ queryKey: ["x-link", slug], queryFn: () => getXLinkStatus(slug), enabled: !!params, staleTime: 60_000, retry: 1 });
+  if (!params || status.isLoading || jar.isLoading) return null;
+  const badge = jar.data?.verified.find((v) => v.kind === "x")?.label;
+  const handle = status.data?.handle;
+  const as = params.get("as");
+  // The texts that do not speak of a coin are the coin check's own.
+  const shown =
+    params.get("x") === "approved"
+      ? badge
+        ? { ok: true, text: `Done. This jar shows ✓ ${badge} on X.` }
+        : { ok: false, text: "The approval did not go through. Try again." }
+      : params.get("x") === "wrong"
+        ? { ok: false, text: `You signed in as ${as && HANDLE.test(as) ? `@${as}` : "another account"}${handle ? `, but this jar's X link is @${handle}. Sign in with @${handle} to get the badge.` : ", which is not the account in this jar's X link."}` }
+        : params.get("x") === "failed"
+          ? { ok: false, text: "Something went wrong, so nothing changed. Try again in a minute." }
+          : resultText(params, null, null, false);
+  if (!shown) return null;
+  return (
+    <div className={`card x-result ${shown.ok ? "x-result-ok" : "warn-card"}`} role="status">
+      <span>{shown.text}</span>
+      <button type="button" className="link" onClick={dismiss}>
+        Close
+      </button>
     </div>
   );
 }

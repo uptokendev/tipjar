@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, type ReactNode } from "react";
 import { getJar } from "./api";
 import { Beer } from "./components/Beer";
+import { EditGate } from "./components/EditGate";
+import { HeaderWallet } from "./components/HeaderWallet";
 import { JarEditor } from "./components/JarEditor";
 import { ShareJar } from "./components/ShareJar";
 import { NETWORK, REPO_URL } from "./config";
@@ -81,6 +83,7 @@ export function App() {
               Make your own jar
             </a>
           </nav>
+          <HeaderWallet />
         </header>
       )}
       <main className="main">
@@ -89,7 +92,7 @@ export function App() {
         {r.kind === "mine" && <MyJars />}
         {r.kind === "preview" && <JarPage jar={r.jar} />}
         {r.kind === "jar" && <LoadJar slug={r.slug}>{(jar) => <JarPage jar={jar} walletsChangedAt={jar.walletsChangedAt} verified={jar.verified} burnProven={jar.burnProven} tipsAllowed={jar.tipsAllowed} ownerX={jar.ownerProof === "x" ? jar.ownerX : null} />}</LoadJar>}
-        {r.kind === "edit" && <LoadJar slug={r.slug}>{(jar) => <JarEditor mode="edit" jar={jar} />}</LoadJar>}
+        {r.kind === "edit" && <LoadJar slug={r.slug}>{(jar) => <EditGate jar={jar} />}</LoadJar>}
         {r.kind === "share" && (
           <LoadJar slug={r.slug}>
             {(jar) => (

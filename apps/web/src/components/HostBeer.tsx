@@ -7,7 +7,7 @@ import { HOST_JAR } from "../config";
 export function useHostJar() {
   const q = useQuery({ queryKey: ["jar", HOST_JAR?.slug], queryFn: () => getJar(HOST_JAR!.slug), enabled: !!HOST_JAR, staleTime: 5 * 60_000, retry: 1 });
   if (!HOST_JAR || !q.data) return null;
-  return q.data.verified?.some((v) => v.label.toLowerCase() === HOST_JAR!.verified) ? HOST_JAR : null;
+  return q.data.verified?.some((v) => v.kind !== "x" && v.label.toLowerCase() === HOST_JAR!.verified) ? HOST_JAR : null;
 }
 
 export function HostBeer({ current }: { current: string }) {

@@ -44,6 +44,13 @@ a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visib
 .brand:hover { color: var(--ink); }
 .site-nav { display: flex; align-items: center; gap: 1.25rem; }
 .my-jars { color: var(--ink); font-weight: 700; white-space: nowrap; }
+.site-nav { margin-left: auto; }
+.wallet-menu { position: relative; }
+.wallet-button { white-space: nowrap; }
+.wallet-button.connected { background: var(--amber-light); }
+.wallet-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); z-index: 30; width: 22rem; max-height: 75vh; overflow-y: auto; padding: 1rem 1.25rem; }
+.wallet-panel .label:first-child { margin-top: 0; }
+.wallet-panel > .my-jars { display: block; margin-top: 0.9rem; }
 .main { width: 100%; max-width: 1200px; margin: 0 auto; padding: 1.5rem 2rem 3rem; display: flex; flex-direction: column; gap: 1.5rem; flex: 1; }
 .footer { width: 100%; max-width: 1200px; margin: 0 auto; padding: 1rem 2rem 2.5rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; font-size: 0.875rem; color: var(--muted); }
 .footer-support { flex-basis: 100%; }
@@ -246,7 +253,13 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--in
   .hero-mug svg { width: 150px; height: 175px; }
 }
 @media (max-width: 600px) {
-  .site-header { padding: 1rem 1rem 0; }
+  .site-header { padding: 1rem 1rem 0; position: relative; }
+  /* The wallet icon sits at the top right, the links go below it. */
+  .wallet-menu { position: static; order: 1; margin-left: auto; }
+  .site-nav { order: 2; flex-basis: 100%; justify-content: flex-end; }
+  .wallet-button { padding: 0.45rem 0.6rem; }
+  .wallet-button-text { display: none; }
+  .wallet-panel { left: 1rem; right: 1rem; width: auto; top: 4rem; }
   .brand { font-size: 1.1rem; gap: 0.45rem; }
   .brand svg { width: 26px; height: 30px; }
   .make-own { padding: 0.4rem 0.75rem; font-size: 0.8125rem; white-space: nowrap; }

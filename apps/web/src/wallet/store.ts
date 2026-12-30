@@ -41,6 +41,8 @@ export interface WalletState {
     /** The connected wallet's own name. Unset for one that does not announce it. */
     name: string | undefined;
     connecting: boolean;
+    /** The wallet used before is being restored: whether it is connected is not known yet. */
+    restoring: boolean;
     connectors: { uid: string; id: string; name: string; type: string; icon?: string }[];
     error: string | null;
   };
@@ -58,7 +60,7 @@ export interface WalletState {
 let state: WalletState = {
   status: "idle",
   api: null,
-  evm: { address: undefined, addresses: [], isConnected: false, chainId: undefined, name: undefined, connecting: false, connectors: [], error: null },
+  evm: { address: undefined, addresses: [], isConnected: false, chainId: undefined, name: undefined, connecting: false, restoring: false, connectors: [], error: null },
   solana: { address: undefined, name: undefined, connected: false, connecting: false, wallets: [], error: null },
 };
 const listeners = new Set<() => void>();

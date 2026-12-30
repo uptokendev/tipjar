@@ -11,6 +11,7 @@ import { fetchLogoFile, logoDataUri, ownLogoId, type LogoFetcher } from "./logo.
 import { getJar, getLogo, rowToJar, type JarRow } from "./store.js";
 import type { TipService } from "./tips.js";
 import type { VerificationService } from "./verifications.js";
+import type { XLinks } from "./xlink.js";
 
 export const META_START = "<!--meta-start-->";
 export const META_END = "<!--meta-end-->";
@@ -48,6 +49,7 @@ export interface ShareDeps {
   db: Db;
   tips: TipService;
   verifications: VerificationService;
+  xLinks?: XLinks;
   publicUrl: string;
   /** With publicUrl, the origins whose /logos/ links are read from the database. */
   webOrigins?: string[];
@@ -100,7 +102,9 @@ export function createShare(deps: ShareDeps): ShareService {
     const chains = jarChains(jar);
     // A jar with a coin takes beers only once its owner is confirmed (tipsAllowed on the API).
     const beers = async () => chains.length > 0 && (!jarCoin(jar) || (await verifications.ownership(row)) === "yes");
-    const [total, verified, beersOpen] = await Promise.all([raised(tips, row), verifications.publicFor(row), beers()]);
+    const [total, verified, beersOpen, links] = await Promise.all([raised(tips, row), verifications.publicFor(row), beers(), deps.xLinks?.liveForJars([row])]);
+    // The same badges as the jar page: website and GitHub first, then the X account.
+    const x = links?.get(String(row.id));
     const said = beersOpen
       ? `Buy ${jar.name} a beer from $1 on ${list(chains.map((c) => CHAINS[c].name))}`
       : jar.burn
@@ -112,7 +116,7 @@ export function createShare(deps: ShareDeps): ShareService {
       description: jar.description ?? said,
       usdCents: total.usdCents,
       count: total.count,
-      verified: verified[0]?.label ?? null,
+      verified: verified[0]?.label ?? (x ? `@${x.handle} on X` : null),
       logoUrl: jar.logoUrl ?? null,
     };
   }

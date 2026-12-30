@@ -16,3 +16,9 @@ export function missingSignatures(current: WalletRef[], next: WalletRef[], signe
     ...(current.some(signed) ? [] : ["one wallet on the jar now approves"]),
   ];
 }
+
+/** Whether a connected wallet is one of the jar's: any shared EVM account, or the Solana key. */
+export function walletOnJar(wallets: { evm?: { address: string }; solana?: { address: string } }, evmAccounts: readonly string[], solana: string | undefined): boolean {
+  const evm = wallets.evm?.address.toLowerCase();
+  return (!!evm && evmAccounts.some((a) => a.toLowerCase() === evm)) || (!!solana && wallets.solana?.address === solana);
+}

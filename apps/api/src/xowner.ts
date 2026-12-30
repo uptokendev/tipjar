@@ -16,12 +16,13 @@
  * answer), busy. The page reads the coin's X from the API, never from the link.
  */
 
-import { jarAddressKey, jarCoin, SLUG_RE } from "@tipjar/core";
+import { jarAddressKey, jarCoin, SLUG_RE, walletsIntent } from "@tipjar/core";
 import type { Db } from "./db.js";
 import type { Config } from "./config.js";
 import { createOfficialX, rpcSolanaAccounts, type OfficialX, type OfficialXService } from "./officialx.js";
 import { RateLimiter } from "./ratelimit.js";
 import { getJarById, rowToJar, type JarRow } from "./store.js";
+import { createXLinks, linkHandle, saveLinkApproval, xUserReader, type LinkLapseReason, type XLinks, type XUsersReader } from "./xlink.js";
 import { createXApprovals, saveApproval, type XApprovals } from "./xapprovals.js";
 import {
   authorizeUrl,
@@ -55,8 +56,21 @@ export interface XStatus {
   approval: { handle: string; approvedAt: string; live: boolean; lapseReason: string | null } | null;
 }
 
+/** What the page shows about the X badge of a jar without a coin. */
+export interface XLinkStatus {
+  /** From the jar's X link; null: the link is empty or not a profile link. */
+  handle: string | null;
+  version: number;
+  wallets: XStatus["wallets"];
+  approval: { handle: string; approvedAt: string; live: boolean; lapseReason: LinkLapseReason | null } | null;
+}
+
 export interface XOwner {
   status(row: JarRow): Promise<XStatus | null>;
+  /** null: the badge is off here, or the jar names a coin. */
+  linkStatus(row: JarRow): Promise<XLinkStatus | null>;
+  /** Like start(), for the X badge. */
+  startLink(row: JarRow, version: number): { location: string; cookie?: string };
   /** Starts a sign-in. Returns where to send the browser and, when it goes to X, the cookie to set. */
   start(row: JarRow, version: number): Promise<{ location: string; cookie?: string }>;
   /** Finishes one. Always returns where to send the browser; the cookie is cleared. */
@@ -70,13 +84,14 @@ export function createXOwner(deps: {
   app: XAppConfig;
   officialX: OfficialXService;
   approvals: XApprovals;
+  links: XLinks;
   client: XClient;
   publicUrl: string;
   now: () => Date;
   /** Asked once X gave a token, right before the paid users/me call (a site-wide cap); false: "busy". */
   mayCallX?: () => boolean;
 }): XOwner {
-  const { db, app, officialX, approvals, client, publicUrl, now } = deps;
+  const { db, app, officialX, approvals, links, client, publicUrl, now } = deps;
   const key = cookieKey(app.clientSecret);
 
   const to = (slug: string | undefined, result: XResult, extra: Record<string, string> = {}) => {
@@ -87,6 +102,71 @@ export function createXOwner(deps: {
   const slugOf = (state: string | undefined) => (typeof state === "string" && state.includes(".") ? state.slice(0, state.indexOf(".")) : undefined);
   const noneParams = (o: Extract<OfficialX, { status: "none" }>) => ({ why: o.reason });
 
+  const walletsOf = (row: JarRow): XStatus["wallets"] => {
+    const { wallets } = rowToJar(row);
+    return {
+      solana: wallets.solana ? { address: wallets.solana.address } : null,
+      evm: wallets.evm ? { address: wallets.evm.address, chains: [...wallets.evm.chains] } : null,
+    };
+  };
+
+  async function linkStatus(row: JarRow): Promise<XLinkStatus | null> {
+    const jar = rowToJar(row);
+    if (!links.enabled || jarCoin(jar)) return null;
+    const found = await links.stateFor(row);
+    return {
+      handle: linkHandle(jar),
+      version: row.version,
+      wallets: walletsOf(row),
+      approval: found && {
+        handle: found.approval.handle,
+        approvedAt: new Date(found.approval.approved_at).toISOString(),
+        live: found.state.live,
+        lapseReason: found.state.live ? null : found.state.reason,
+      },
+    };
+  }
+
+  function startLink(row: JarRow, version: number) {
+    if (row.version !== version || !linkHandle(rowToJar(row))) return { location: to(row.slug, "changed") };
+    const { signIn, challenge } = newSignIn({ jarId: String(row.id), slug: row.slug, version: row.version, chain: "", token: "", purpose: "link" }, now().getTime());
+    return { location: authorizeUrl(app, signIn.state, challenge), cookie: signInCookie(sealSignIn(signIn, key)) };
+  }
+
+  /** Who signed in, counted against the site's hourly cap; else the result to show. */
+  async function signedIn(slug: string, code: string, verifier: string): Promise<{ user: { id: string; username: string } } | { result: XResult }> {
+    try {
+      // The site-wide cap counts users/me calls only: a code X refuses costs nothing and does not count.
+      const user = await client.whoSignedIn(code, verifier, () => {
+        if (deps.mayCallX && !deps.mayCallX()) throw new XBusyError("too many X calls this hour");
+      });
+      return { user };
+    } catch (e) {
+      if (e instanceof XBusyError) return { result: "busy" };
+      console.warn("x sign-in", slug, (e as Error).message);
+      return { result: "x_error" };
+    }
+  }
+
+  async function finishLink(s: { jarId: string; slug: string; version: number; verifier: string }, code: string): Promise<{ result: XResult; extra?: Record<string, string> }> {
+    const fits = (row: JarRow | null): row is JarRow => !!row && row.slug === s.slug && row.version === s.version && !!linkHandle(rowToJar(row));
+    const row = await getJarById(db, s.jarId);
+    if (!links.enabled || !fits(row)) return { result: "changed" };
+    const who = await signedIn(s.slug, code, s.verifier);
+    if ("result" in who) return who;
+    const { user } = who;
+    if (!sameHandle(user.username, linkHandle(rowToJar(row))!)) return { result: "wrong", extra: { as: user.username } };
+    const saved = await db.tx(async (q) => {
+      const locked = (await q.query<JarRow>("select * from jars where id = $1 for update", [s.jarId])).rows[0] ?? null;
+      if (!fits(locked)) return false;
+      await saveLinkApproval(q, { jarId: String(locked.id), xUserId: user.id, handle: user.username, wallets: walletsIntent(rowToJar(locked).wallets) }, now());
+      return true;
+    });
+    if (!saved) return { result: "changed" };
+    console.log("x link approval", JSON.stringify({ jar: s.slug, x: user.username, xId: user.id }));
+    return { result: "approved" };
+  }
+
   async function status(row: JarRow): Promise<XStatus | null> {
     const jar = rowToJar(row);
     const coin = jarCoin(jar);
@@ -95,10 +175,7 @@ export function createXOwner(deps: {
     return {
       coin,
       version: row.version,
-      wallets: {
-        solana: jar.wallets.solana ? { address: jar.wallets.solana.address } : null,
-        evm: jar.wallets.evm ? { address: jar.wallets.evm.address, chains: [...jar.wallets.evm.chains] } : null,
-      },
+      wallets: walletsOf(row),
       // Why a read failed stays in the server log: it can name the RPC provider.
       official: official.status === "failed" ? { status: "failed" } : official,
       approval: approval && {
@@ -138,6 +215,11 @@ export function createXOwner(deps: {
     if (params.error !== undefined) return done(s.slug, "cancelled");
     if (typeof params.code !== "string" || !params.code || params.code.length > 1000) return done(s.slug, "invalid");
 
+    if (s.purpose === "link") {
+      const end = await finishLink(s, params.code);
+      return done(s.slug, end.result, end.extra);
+    }
+
     // The jar must still be the one the confirm screen showed.
     const fits = (row: JarRow | null): row is JarRow => {
       if (!row || row.slug !== s.slug || row.version !== s.version) return false;
@@ -151,17 +233,9 @@ export function createXOwner(deps: {
     if (official.status === "failed") return done(s.slug, "failed");
     if (official.status === "none") return done(s.slug, "none", noneParams(official));
 
-    let user;
-    try {
-      // The site-wide cap counts users/me calls only: a code X refuses costs nothing and does not count.
-      user = await client.whoSignedIn(params.code, s.verifier, () => {
-        if (deps.mayCallX && !deps.mayCallX()) throw new XBusyError("too many X calls this hour");
-      });
-    } catch (e) {
-      if (e instanceof XBusyError) return done(s.slug, "busy");
-      console.warn("x sign-in", s.slug, (e as Error).message);
-      return done(s.slug, "x_error");
-    }
+    const who = await signedIn(s.slug, params.code, s.verifier);
+    if ("result" in who) return done(s.slug, who.result);
+    const { user } = who;
     if (!sameHandle(user.username, official.handle)) return done(s.slug, "wrong", { as: user.username });
 
     let saved: "saved" | "taken" | "changed";
@@ -189,7 +263,7 @@ export function createXOwner(deps: {
     return done(s.slug, "approved");
   }
 
-  return { status, start, callback, resultUrl: (state, result) => to(slugOf(state), result) };
+  return { status, linkStatus, start, startLink, callback, resultUrl: (state, result) => to(slugOf(state), result) };
 }
 
 /** Most X users/me calls an hour, all visitors together (X API is paid per use). Counted only after X gave a token. */
@@ -199,10 +273,12 @@ export const X_CALLS_PER_HOUR = 300;
  * The X check as a server runs it: the official-X reader, the approvals, and (with config.x) the
  * sign-in. Without config.x approvals count for nothing and the routes are off.
  */
-export function createXCheck(deps: { db: Db; config: Config; now: () => Date; officialX?: OfficialXService; client?: XClient }) {
+export function createXCheck(deps: { db: Db; config: Config; now: () => Date; officialX?: OfficialXService; client?: XClient; readXUsers?: XUsersReader }) {
   const { db, config, now } = deps;
   const officialX = deps.officialX ?? createOfficialX({ network: config.network, solanaAccounts: rpcSolanaAccounts(config.network, config.rpcOverrides) });
   const approvals = createXApprovals({ db, officialX, now, enabled: !!config.x });
+  const bearer = config.x?.bearerToken;
+  const links = createXLinks({ db, now, readUsers: bearer ? (deps.readXUsers ?? xUserReader(bearer)) : undefined });
   const calls = new RateLimiter(() => now().getTime());
   const owner = config.x
     ? createXOwner({
@@ -210,11 +286,12 @@ export function createXCheck(deps: { db: Db; config: Config; now: () => Date; of
         app: config.x,
         officialX,
         approvals,
+        links,
         client: deps.client ?? createXClient(config.x),
         publicUrl: config.publicUrl,
         now,
         mayCallX: () => calls.take("x-calls", X_CALLS_PER_HOUR, 60 * 60_000),
       })
     : undefined;
-  return { officialX, approvals, owner };
+  return { officialX, approvals, links, owner };
 }

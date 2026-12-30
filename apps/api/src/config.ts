@@ -30,7 +30,8 @@ function xApp(env: NodeJS.ProcessEnv, publicUrl: string): XAppConfig | undefined
   if (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
     throw new Error("Sign in with X needs PUBLIC_URL on https://");
   }
-  return { clientId, clientSecret, redirectUri: `${url.origin}${X_CALLBACK_PATH}` };
+  const bearerToken = env.X_BEARER_TOKEN?.trim();
+  return { clientId, clientSecret, redirectUri: `${url.origin}${X_CALLBACK_PATH}`, ...(bearerToken ? { bearerToken } : {}) };
 }
 
 function ownerRegistryUrl(value: string | undefined, network: Network): string | undefined {

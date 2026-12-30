@@ -72,8 +72,11 @@ export function TipMessages({ jar }: { jar: PublicJar }) {
             <div className="tip-actions">
               {t.removed ? (
                 <>
-                  <span className="muted small">Removed from the list and the total</span>
-                  <button className="link" disabled={!!busy} onClick={() => change(t.id, "visible")}>
+                  <span className="muted small">
+                    Removed from the list and the total. Its name and message are not shown.
+                    {t.hidden ? " Put back, its message stays hidden." : ""}
+                  </span>
+                  <button className="link" disabled={!!busy} onClick={() => change(t.id, t.hidden ? "hidden" : "visible")}>
                     {busy === t.id ? busyText : "Put it back"}
                   </button>
                 </>

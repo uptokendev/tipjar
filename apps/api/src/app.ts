@@ -666,7 +666,8 @@ export function createApp(deps: AppDeps) {
     const before = c.req.query("before") ?? null;
     if (before !== null && !/^[0-9]{1,18}$/.test(before)) throw new ApiError(400, "before must be a tip id");
     const max = Math.min(Math.max(Number(c.req.query("limit") ?? 20) || 20, 1), 50);
-    // include=removed: for the jar's edit page, so a removed tip can be put back.
+    // include=removed: for the jar's edit page, so a removed tip can be put back. Public, so removed
+    // tips come without their name and message (rowToPublicTip).
     const list$ = c.req.query("include") === "removed" ? tips.manageFeed(row.id, before, max + 1) : tips.feed(row.id, before, max + 1);
     const burnToken = row.burn?.token;
     const [list, total, burned] = await Promise.all([list$, tips.totals(row.id), burnToken ? tips.burnTotals(row.id, burnToken) : null]);

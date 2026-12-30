@@ -8,7 +8,8 @@ import type { WalletContextState } from "@solana/wallet-adapter-react";
 import type { Connection } from "@solana/web3.js";
 import type { Hex } from "viem";
 import { getAccount, getPublicClient, sendTransaction, switchChain, waitForTransactionReceipt } from "wagmi/actions";
-import { NETWORK, wagmiConfig } from "../config";
+import { NETWORK } from "../config";
+import { wagmiConfig } from "../wallet/wagmi";
 import { TipCheckError } from "./errors";
 import { confirmSignature } from "./confirm";
 import type { SendStatus } from "./evm";
@@ -57,7 +58,7 @@ export async function sendEvmBurn(args: {
   }
 
   onStatus("wallet");
-  const hash = await sendTransaction(wagmiConfig, { chainId, ...quote.tx, gas: (gas * 13n) / 10n });
+  const hash = await sendTransaction(wagmiConfig, { account: account.address, chainId, ...quote.tx, gas: (gas * 13n) / 10n });
   args.onSent?.(hash);
   onStatus("confirming");
   const receipt = await waitForTransactionReceipt(wagmiConfig, {

@@ -25,20 +25,19 @@ import {
   type JarBurn,
   type SolanaBurnQuote,
 } from "@tipjar/core";
-import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAccount, useConnect, useDisconnect } from "wagmi";
 import { claimTip, getTipStatus, getTokenInfo, type TipStatus } from "../api";
 import { NETWORK } from "../config";
 import { usePrices } from "../hooks/usePrices";
-import { isFresh, quoteEvmBurn, quoteSolanaBurn, sendEvmBurn, sendSolanaBurn } from "../send/burn";
 import { friendlyError } from "../send/errors";
 import type { SendStatus } from "../send/evm";
+import { intervalWhileVisible } from "../visible";
+import { useWallets } from "../wallet/store";
 import { Beer, PRESET_MUGS } from "./Beer";
 import { HostBeer } from "./HostBeer";
 import { compactUnits, dollars } from "./TipFeed";
+import { EvmWalletButtons, SolanaWalletButtons } from "./WalletButtons";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
@@ -95,20 +94,9 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
   })();
 
   // Wallets.
-  const evm = useAccount();
-  const { connectors, connect, isPending: evmConnecting } = useConnect();
-  const { disconnect: evmDisconnect } = useDisconnect();
-  const sol = useWallet();
-  const { connection } = useConnection();
-  const [solWanted, setSolWanted] = useState(false);
-  useEffect(() => {
-    if (solWanted && sol.wallet && !sol.connected && !sol.connecting) {
-      sol.connect().catch((e) => setPhase({ kind: "error", message: friendlyError(e) }));
-      setSolWanted(false);
-    }
-  }, [solWanted, sol]);
-  const connected = kind === "evm" ? evm.isConnected : sol.connected;
-  const from = kind === "evm" ? evm.address : sol.publicKey?.toBase58();
+  const { api, evm, solana } = useWallets();
+  const connected = kind === "evm" ? evm.isConnected : solana.connected;
+  const from = kind === "evm" ? evm.address : solana.address;
   const busy = phase.kind === "busy";
 
   // The price: built (and checked) once the wallet is connected, a moment after the amount settles.
@@ -122,13 +110,13 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
   const tokenReady = token.isSuccess;
   const quote = useQuery({
     queryKey: ["burn-quote", chain, burn.token, asset.id, String(debounced), from],
-    enabled: supported && connected && !!from && debounced !== null && debounced === units && tokenReady && !refused && !busy,
+    enabled: !!api && supported && connected && !!from && debounced !== null && debounced === units && tokenReady && !refused && !busy,
     staleTime: 15_000,
     retry: false,
     queryFn: async (): Promise<Quote> =>
       kind === "evm"
-        ? { at: Date.now(), evm: await quoteEvmBurn(chain as EvmChainKey, burn.token, debounced!, slug) }
-        : { at: Date.now(), sol: await quoteSolanaBurn(connection, from!, burn.token, inputMint(asset), debounced!, slug) },
+        ? { at: Date.now(), evm: await api!.send.quoteEvmBurn(chain as EvmChainKey, burn.token, debounced!, slug) }
+        : { at: Date.now(), sol: await api!.send.quoteSolanaBurn(api!.connection, from!, burn.token, inputMint(asset), debounced!, slug) },
   });
 
   // After sending: follow the record until the chain decides.
@@ -137,9 +125,9 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
     if (phase.kind !== "done" || !claimed.current) return;
     if (recordStatus && recordStatus !== "pending" && recordStatus !== "unknown") return;
     let tries = 0;
-    const timer = setInterval(() => {
+    const stop = intervalWhileVisible(() => {
       const cur = claimed.current;
-      if (++tries > 30 || !cur) return clearInterval(timer);
+      if (++tries > 30 || !cur) return stop();
       getTipStatus(slug, chain, cur.tx)
         .then((r) => {
           setRecord({ status: r.status, reason: r.reason });
@@ -149,11 +137,11 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
           if (e?.status === 404) claimTip({ slug, chain, tx: cur.tx, kind: "burn", name: cur.name, message: cur.message }).catch(() => {});
         });
     }, 4000);
-    return () => clearInterval(timer);
+    return stop;
   }, [phase.kind, recordStatus, slug, chain, queryClient]);
 
   async function send() {
-    if (!units || cents === null || "error" in text) return;
+    if (!api || !units || cents === null || "error" in text) return;
     setPhase({ kind: "busy", status: "checking" });
     setRecord(null);
     claimed.current = null;
@@ -171,14 +159,14 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
           .catch(() => {});
       };
       // Use the shown price if it is fresh and for this amount; else build it again.
-      const q = quote.data && isFresh(quote.data.at) && debounced === units ? quote.data : null;
+      const q = quote.data && api.send.isFresh(quote.data.at) && debounced === units ? quote.data : null;
       if (kind === "evm") {
-        const built = q?.evm ?? (await quoteEvmBurn(chain as EvmChainKey, burn.token, units, slug));
-        const tx = await sendEvmBurn({ quote: built, onStatus, onSent });
+        const built = q?.evm ?? (await api.send.quoteEvmBurn(chain as EvmChainKey, burn.token, units, slug));
+        const tx = await api.send.sendEvmBurn({ quote: built, onStatus, onSent });
         setPhase({ kind: "done", tx, cents, burned: built.minOut });
       } else {
-        const built = q?.sol ?? (await quoteSolanaBurn(connection, from!, burn.token, inputMint(asset), units, slug));
-        const tx = await sendSolanaBurn({ connection, wallet: sol, quote: built, onStatus, onSent });
+        const built = q?.sol ?? (await api.send.quoteSolanaBurn(api.connection, from!, burn.token, inputMint(asset), units, slug));
+        const tx = await api.send.sendSolanaBurn({ connection: api.connection, wallet: api.solanaWallet(), quote: built, onStatus, onSent });
         setPhase({ kind: "done", tx, cents, burned: built.burnAmount });
       }
     } catch (e) {
@@ -216,10 +204,6 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
     );
   }
 
-  const announced = connectors.some((c) => c.type === "injected" && c.id !== "injected");
-  const hasInjected = typeof window !== "undefined" && "ethereum" in window;
-  const evmConnectors = connectors.filter((c) => !(c.id === "injected" && (announced || !hasInjected)));
-  const solWallets = sol.wallets.filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable);
   const q = quote.data?.evm ?? quote.data?.sol;
   const burnAt = quote.data?.evm?.minOut ?? quote.data?.sol?.burnAmount;
 
@@ -306,21 +290,7 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
       {!connected ? (
         <div className="connect">
           <div className="connect-title">Connect a {kind === "evm" ? "wallet" : "Solana wallet"} to buy and burn</div>
-          <div className="chips">
-            {kind === "evm"
-              ? evmConnectors.map((c) => (
-                  <button key={c.uid} className="button secondary" disabled={evmConnecting} onClick={() => connect({ connector: c })}>
-                    {c.icon && <img src={c.icon} alt="" className="wallet-icon" />}
-                    {c.id === "injected" ? "Browser wallet" : c.name}
-                  </button>
-                ))
-              : solWallets.map((w) => (
-                  <button key={w.adapter.name} className="button secondary" disabled={sol.connecting} onClick={() => { sol.select(w.adapter.name); setSolWanted(true); }}>
-                    {w.adapter.icon && <img src={w.adapter.icon} alt="" className="wallet-icon" />}
-                    {w.adapter.name}
-                  </button>
-                ))}
-          </div>
+          {kind === "evm" ? <EvmWalletButtons /> : <SolanaWalletButtons />}
         </div>
       ) : (
         <>
@@ -335,7 +305,7 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
           </button>
           <div className="hint">
             From <span className="mono">{from ? short(from) : ""}</span>{" "}
-            <button className="link" disabled={busy} onClick={() => (kind === "evm" ? evmDisconnect() : sol.disconnect())}>
+            <button className="link" disabled={busy} onClick={() => (kind === "evm" ? api?.disconnectEvm() : api?.disconnectSolana())}>
               Disconnect
             </button>
           </div>

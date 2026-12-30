@@ -1,7 +1,8 @@
 import { buildEvmTip, formatUnits, type Asset, type EvmChainKey } from "@tipjar/core";
 import { erc20Abi, type Hex } from "viem";
 import { getAccount, getPublicClient, sendTransaction, switchChain, waitForTransactionReceipt } from "wagmi/actions";
-import { NETWORK, wagmiConfig } from "../config";
+import { NETWORK } from "../config";
+import { wagmiConfig } from "../wallet/wagmi";
 import { TipCheckError } from "./errors";
 
 export type SendStatus = "checking" | "wallet" | "confirming";
@@ -50,7 +51,7 @@ export async function sendEvmTip(args: {
   }
 
   onStatus("wallet");
-  const hash = await sendTransaction(wagmiConfig, { chainId: tx.chainId, to: tx.to, value: tx.value, data, gas: (gas * 12n) / 10n });
+  const hash = await sendTransaction(wagmiConfig, { account: account.address, chainId: tx.chainId, to: tx.to, value: tx.value, data, gas: (gas * 12n) / 10n });
   args.onSent?.(hash);
   onStatus("confirming");
   const receipt = await waitForTransactionReceipt(wagmiConfig, {

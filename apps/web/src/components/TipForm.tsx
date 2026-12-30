@@ -138,6 +138,16 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
   const fromAddress = kind === "evm" ? evm.address : solana.address;
   const busy = phase.kind === "busy";
 
+  // A Solana wallet and no EVM one: start on Solana. Only when it connects, and never over a
+  // network the visitor picked. EVM covers several chains, so there is nothing to pick for it.
+  const pickedChain = useRef(false);
+  const solanaWasConnected = useRef(false);
+  useEffect(() => {
+    const justConnected = solana.connected && !solanaWasConnected.current;
+    solanaWasConnected.current = solana.connected;
+    if (justConnected && !evm.isConnected && !pickedChain.current && chains.includes("solana")) setChain("solana");
+  }, [solana.connected, evm.isConnected, chains]);
+
   async function send() {
     if (!api || !units || cents === null || textError) return;
     setPhase({ kind: "busy", status: "checking" });
@@ -235,7 +245,7 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
       <div className="label">Network</div>
       <div className="chips">
         {chains.map((c) => (
-          <button key={c} className={`chip ${chain === c ? "on" : ""}`} aria-pressed={chain === c} onClick={() => setChain(c)} disabled={busy}>
+          <button key={c} className={`chip ${chain === c ? "on" : ""}`} aria-pressed={chain === c} onClick={() => { pickedChain.current = true; setChain(c); }} disabled={busy}>
             {networkInfo(c, NETWORK).name}
           </button>
         ))}

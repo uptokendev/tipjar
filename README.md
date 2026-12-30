@@ -1,396 +1,799 @@
 # Buy me a beer
 
-Open source, multichain tip jars. A project shares one link; anyone can tip it from $1 in
-USDC, USDT or the chain's own coin on Solana, Ethereum, Base, Arbitrum, BNB Chain or
-Robinhood Chain.
+Open source tip jars for projects on Solana, BNB Chain, Robinhood Chain, Ethereum, Base and
+Arbitrum. A project shares one link. Anyone can send it a beer from $1, straight from their own
+wallet.
 
-A tip is **one plain transfer from the tipper's wallet to the project's wallet**. There is no
-contract, no fee and no custody: the site builds the transaction, the wallet signs it, done.
+Live at [buymeabeer.xyz](https://buymeabeer.xyz), made by [MemeWarzone](https://memewar.zone).
+The repo and packages are named `tipjar`. MIT licensed: you can run your own copy.
 
-Hosted at `buymeabeer.xyz` (coming). The repo and
-packages are named `tipjar`. MIT licensed; run your own copy if you like.
+## Contents
 
-## Status
+1. [What it is](#what-it-is)
+2. [Make a jar](#make-a-jar)
+3. [Verified badge](#verified-badge)
+4. [Coin jars](#coin-jars)
+5. [Buy and burn](#buy-and-burn)
+6. [Share your jar](#share-your-jar)
+7. [Sending a beer](#sending-a-beer)
+8. [Host your own](#host-your-own)
+9. [For developers](#for-developers)
+10. [Security model](#security-model)
+11. [License and contributing](#license-and-contributing)
 
-| Step | What | State |
-|---|---|---|
-| 1 | Repo, spec | done |
-| 2 | `packages/core` + jar page, plain tips on all six testnets | done |
-| 3 | Create and change a jar on the site, one signature per wallet, API + Postgres | done |
-| 4 | Tips checked on chain and listed on the jar, totals, README badge, website button | done |
-| 5 | "Verified" badge via a file on the project's domain or GitHub repo | done |
-| 5b | Buy & burn: a tip buys the project's token and burns it | **this version** |
-| 6 | Mainnet | |
+## What it is
 
-## Repo layout
+A jar is a page with a project's name and receiving wallets, for example
+`buymeabeer.xyz/my-project`. A beer (a tip) is **one plain transfer from the supporter's wallet
+to the project's wallet**.
 
-```
-packages/core   chains, token allowlist, the mug drawing, dollar math, Chainlink prices, transfer builders,
-                tip checks (read a tip back from chain), jar format, wallet proof messages,
-                the tipjar.json verification file
-packages/embed  the website button: one script tag
-apps/api        Hono + Postgres: jars, wallet ownership proofs, tips, badge, verification,
-                link previews
-apps/web        Vite + React: jar page, create and change a jar
-```
+- No contract of ours is involved.
+- No fee is taken from a beer. The supporter pays the normal network fee.
+- The site never holds money and has no keys that could move it.
+- Amounts: $1, $5, $20 or Other. Other takes any amount from $1 to $10,000.
 
-## Who can set a jar's wallets
+### Chains and coins
 
-Money never passes through the API, so its one job is to make sure a jar's receiving wallets
-really belong to whoever set them.
-
-- **Creating a jar**: every receiving wallet signs one free message. EVM uses Sign-In with
-  Ethereum (EIP-4361), Solana the same layout (SIWS). Wallets check the domain in the message, so a
-  copycat site cannot collect signatures for ours. Each message is for one action on one jar,
-  works once and expires after 10 minutes.
-- **Plain wallets and smart-contract wallets**: a key signature counts on every EVM chain (same
-  key, same address everywhere). A smart-contract wallet such as a Safe is checked with ERC-1271 on
-  **each** chain the jar lists, because it only exists where it was deployed and the same address
-  on another chain can belong to someone else.
-- **Changing a jar**: needs a signature from a wallet that is on the jar now, plus one from every
-  wallet being added. The jar name (link) never changes. When a receiving wallet changes, the jar
-  page shows a warning for 7 days.
-
-Not supported yet: a Solana multisig vault as a receiving wallet (it cannot sign a message).
-
-## Logos
-
-A jar's logo is uploaded in the editor. `POST /api/logos` takes the image file as the request body
-(PNG, JPEG or WebP, told apart by its first bytes, at most 2 MB and 40 million pixels). The API
-redraws it as a 256x256 PNG without metadata, keeps it in Postgres and answers with
-`{"id": "<sha256>", "url": "<PUBLIC_URL>/logos/<sha256>.png"}`. A logo no jar uses is deleted after
-a day. Jars made earlier with a link to a logo elsewhere keep it. Set `PUBLIC_URL` to the site's
-address before people upload, because that address is stored on the jar.
-
-## How tips are recorded
-
-There is no indexer. Right after the wallet returns the transaction id, the jar page posts it to
-the API. The API stores the claim and reads the transaction from chain. It counts the tip only if:
-
-- the transaction succeeded and has enough confirmations (3 blocks on Ethereum and BNB Chain, 1
-  on the rollups, `confirmed` on Solana);
-- it paid the jar wallet: on EVM a top-level native transfer, or `Transfer` events of an
-  allowlisted token into the jar wallet (so smart wallets and routers work too); on Solana a
-  top-level `transfer` / `transferChecked` into the jar wallet or its token account;
-- the money stayed: anything that left the jar wallet again in the same transaction is
-  subtracted, and a Solana transaction the jar wallet signed does not count, so totals cannot be
-  pumped with a flash loan;
-- it is worth $1 to $10,000 (native coins are priced when checked with Chainlink, 5% slack for
-  the price moving since sending) and is at most 24 hours old;
-- no jar has recorded that transaction before.
-
-A claim whose tab was closed is checked again in the background, less often as time goes on. It
-is given up only when the chain has not shown the transaction for an hour (a new claim reopens
-it); our own RPC or price trouble never rejects a tip.
-
-The tipper can add a name (32 characters) and a message (140). Links (also disguised ones) and
-invisible characters are refused. Anyone can post any transaction id, so text is kept only from
-a claim that arrived before the transaction was mined or within two minutes after, and if a second
-claim brings different text in that time, both are dropped. Someone copying ids off the chain can
-at worst blank a message, never put words on someone else's tip.
-
-The project, with one signature from a wallet on the jar, can hide a message (the tip still
-counts) or remove a tip from the list and the total (for a transfer that was not a tip), and put
-either back.
-
-Tips sent straight to the address, not through the page, are not listed. Native coins sent from a
-smart wallet (an internal transfer) are not recognised yet.
-
-## Link previews
-
-A jar link posted on X, Discord or Telegram unfolds into a card with the project's name, its
-logo, the verified domain and the total so far. When the API serves the built site (`WEB_DIST`),
-it writes the jar's own title and preview tags between `<!--meta-start-->` and
-`<!--meta-end-->` in `index.html` for `/<name>` and `/<name>/share`.
-
-The picture is `/og/<name>.png` (1200x630), and `/og/default.png` for everything else. Set
-`PUBLIC_URL` to the site's public address. The fonts (Bricolage Grotesque and Inter, SIL Open
-Font License) are in `apps/api/assets/fonts`; the card draws Latin, Greek and Cyrillic, so a name
-in another script is shown as the link name. A logo is read with the same protections as the
-verification file (below) and must be a PNG, JPEG or WebP of at most 1 MB and 16 million
-pixels; otherwise the card shows initials. An uploaded logo is read from the database.
-
-A jar that only takes Buy & burn counts its burns in the card and badge total.
-
-## Website button
-
-```html
-<script src="https://buymeabeer.xyz/embed.js" data-jar="my-project" async></script>
-```
-
-| Attribute | |
+| Chain | Pay with (mainnet) |
 |---|---|
-| `data-jar` | the jar name (required) |
-| `data-label` | the text, up to 40 characters. Default "Buy me a beer" ("Buy & burn" with `data-mode="burn"`) |
-| `data-theme` | `amber` (default), `dark` or `light` |
-| `data-corner` | `right` or `left`: the button stays in that bottom corner of the page |
-| `data-mode` | `burn`: opens the jar on Buy & burn |
+| Solana | SOL, USDC, USDT |
+| Ethereum | ETH, USDC, USDT |
+| Base | ETH, USDC, USDT |
+| Arbitrum One | ETH, USDC, USDT |
+| BNB Chain | BNB, USDC, USDT |
+| Robinhood Chain | ETH only (no stablecoin is listed yet) |
 
-The button is a link drawn in a closed shadow root (the site's CSS cannot touch it). A click opens
-the jar in a small window where the tipper connects a wallet; no wallet code runs on the host
-page, nothing is tracked and no fonts are loaded. The jar page and the editor show the snippets
-ready to copy.
+The token list is fixed in `packages/core/src/assets.ts`. A jar cannot add its own token as a
+way to pay. Stablecoins count as $1. SOL, BNB and ETH are priced with Chainlink feeds on
+Ethereum mainnet, and the coin amount is rounded up so a beer is never below the amount picked.
 
-## README badge
+An instance runs on mainnet or testnet. The testnets are Solana Devnet, Sepolia, Base Sepolia,
+Arbitrum Sepolia, BNB Testnet and Robinhood Testnet.
 
-```markdown
-[![Buy me a beer](https://buymeabeer.xyz/badge/my-project.svg)](https://buymeabeer.xyz/my-project)
-```
+A jar can also offer [Buy and burn](#buy-and-burn): the money buys a token and burns it.
 
-It reads like "beer | $1.2k from 312" (the total and the number of tips), or "beer | buy one"
-before the first one.
+## Make a jar
 
-## Verify your jar
+Go to [buymeabeer.xyz/new](https://buymeabeer.xyz/new). No account or email is needed.
 
-Anyone can create a jar called "Uniswap". A jar shows "Verified example.org" only when that
-site (or GitHub repo) publishes a file naming the jar and every one of its receiving wallets:
+1. **Project name.** Up to 60 characters.
+2. **Link.** Suggested from the name. 3 to 40 characters: `a-z`, `0-9` and dashes, not starting
+   or ending with a dash. A few words the site uses as paths are reserved. The link cannot be
+   changed later.
+3. **Description** (optional). Up to 280 characters.
+4. **Logo** (optional). PNG, JPEG or WebP, up to 2 MB and 40 million pixels. The server cuts it
+   to a square, stores it as a 256x256 PNG and drops the metadata. A logo no jar uses is deleted
+   after a day.
+5. **Website, X and GitHub links** (optional). `https://` only. A website or GitHub link is what
+   lets you get the [Verified badge](#verified-badge).
+6. **Wallets.** Add an EVM wallet, a Solana wallet or both. You connect the wallet and add it
+   from there, you do not type the address. For the EVM wallet, pick which of the five EVM
+   chains it takes beers on (all are ticked at first).
+7. **Sign once with each wallet.** Signing is free and sends no transaction.
+8. **Coin** or **Buy and burn** (both optional). Read [Coin jars](#coin-jars) first: naming a
+   coin closes plain beers until the coin's owner is proven.
+9. **Create the jar.**
+
+### Why each wallet signs
+
+The signature proves that whoever creates the jar controls the wallet that will receive the
+money. EVM wallets sign a Sign-In with Ethereum message (EIP-4361), Solana wallets the same
+layout. The message names the site, the jar and every receiving wallet. It works for one action
+on one jar, once, for 10 minutes. If you change a wallet or a chain after signing, sign again.
+
+- A normal EVM key signature counts on every EVM chain, because the same key controls the same
+  address everywhere.
+- A smart-contract wallet such as a Safe is checked with ERC-1271 on **each** EVM chain the jar
+  lists. A contract wallet only exists where it was deployed, and the same address on another
+  chain can belong to someone else.
+- A Solana multisig vault cannot be used: it cannot sign a message.
+
+### Editing a jar
+
+Open `buymeabeer.xyz/<name>/edit`. Anyone can open the page. Saving needs:
+
+- a signature from **one** wallet that is on the jar now, and
+- a signature from every wallet being added.
+
+One current wallet is enough to change anything, including removing the other wallet. If you
+lose access to every wallet on a jar, the site offers no way to change or delete it.
+
+The jar page shows a warning for 7 days after:
+
+- a receiving address is added, removed or replaced,
+- the jar's coin or Buy and burn token is added, removed or changed,
+- the chain list of a smart-contract wallet changes.
+
+The edit page also has the verification file, the share tools and message moderation. With one
+signature from a jar wallet you can hide a message (the beer still counts) or remove a beer from
+the list and the total (for a transfer that was not a beer). Both can be undone.
+
+- **Hide:** the beer stays in the list and the total. Its name and message are not shown.
+- **Remove:** the beer leaves the list and the total. Its name and message are not shown anywhere
+  in the API. The rest of the record (sender, amount, transaction) is still public with
+  `include=removed`.
+- Removing does not un-hide. A hidden beer that is removed and put back stays hidden. Only
+  showing it brings the text back.
+
+### Closing beers
+
+A jar with a Buy and burn token can tick **Only Buy & burn: switch plain beers off**. A jar
+without one has no off switch. Coin jars are closed to plain beers until the coin's owner is
+proven, see [Coin jars](#coin-jars).
+
+## Verified badge
+
+Anyone can create a jar with any name. A jar shows **✓ Verified example.org** only when that
+website or GitHub repo publishes a file naming the jar and every one of its receiving wallets.
+Other jars show **Unverified**.
+
+The file, for a jar with the link name `my-project`:
 
 ```json
 {
   "jars": [
-    { "slug": "my-project", "evm": "0x…", "solana": "…" }
+    {
+      "slug": "my-project",
+      "evm": "0x1111111111111111111111111111111111111111",
+      "solana": "YourSolanaWalletAddress"
+    }
   ]
 }
 ```
 
+Replace the two addresses with your jar's wallets. Leave out `evm` or `solana` if the jar does
+not have that wallet. The edit page shows your exact file, ready to copy.
+
 | Link on the jar | Where the file goes |
 |---|---|
-| Website `https://example.org` | `https://example.org/.well-known/tipjar.json` |
+| Website `https://example.org/anything` | `https://example.org/.well-known/tipjar.json` |
 | GitHub repo `https://github.com/acme/tool` | `tipjar.json` in the repo root, default branch |
-| GitHub user or org `https://github.com/acme` | `tipjar.json` in the root of `acme/.github` |
+| GitHub user or org `https://github.com/acme` | `tipjar.json` in the root of the `acme/.github` repo |
 
-The editor shows the file ready to copy and has a Check button (no signature: the file is the
-proof). One file can list several jars. The badge names the exact host or repo, in punycode for
-non-ASCII names, so a look-alike domain shows as what it is.
+Publish the file, then press **Check** on the edit page. No signature is needed: the file is the
+proof. One file can list several jars (up to 100, at most 16 KB).
 
-- A wallet or link change drops the badge until the file matches the jar again; the API reads
-  the files again right after any change.
-- Every jar with a link is read again daily. A file that is gone or no longer matches drops the
-  badge at once. A site that cannot be reached keeps it for up to 3 days, retried hourly.
-- The server reads the file with `apps/api/src/safefetch.ts`: https on port 443 only, every
-  address the name resolves to must be public (checked inside the connection's own DNS lookup,
-  so rebinding does not help), at most 3 redirects on the same terms, 16 KB, 5 seconds. A jar
-  is read at most once per 30 seconds however often Check is pressed.
+**What it proves:** someone who can publish on that exact host or in that exact repo listed this
+jar and these wallets. The badge names the host or repo, with non-ASCII host names shown in
+punycode, so a look-alike domain shows as what it is.
 
-## Buy & burn
+**What it does not prove:** that the project is honest, that the site or repo has not been taken
+over, that it is the project you think it is (read the name on the badge), or that the project
+owns any coin. A verification file never opens beers on a [coin jar](#coin-jars).
 
-A jar can name one token. The jar page then shows two buttons, "Tip the team" and "Buy & burn".
-Buy & burn swaps the tip into that token and burns it in the same transaction. Nobody takes a
-fee and no tokens pass through the project or this site. A project can switch plain tips off,
-so the jar only offers Buy & burn.
+How it stays current:
 
-| Chain | Pay with | Swap | Burn |
-|---|---|---|---|
-| Ethereum, BNB, Base, Arbitrum, Robinhood | the native coin only (one transaction, no approval) | KyberSwap's public API, router `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5` | the swap's receiver is `0x000000000000000000000000000000000000dEaD` |
-| Solana | SOL, USDC or USDT | Jupiter (`JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4`), exact-in route | an SPL `burnChecked` in the same transaction burns the swap's guaranteed minimum; a better fill stays with the tipper |
+- A change to the jar's wallets or link drops the badge until the file matches again. The files
+  are read again right after any change.
+- Every jar with a website or GitHub link is read again daily. A file that is gone or no longer
+  matches drops the badge at once. A site that cannot be reached keeps the badge for up to 3
+  days, with hourly retries.
+- **Check** reads a jar's files at most once per 30 seconds.
 
-- The browser builds the swap and `packages/core/src/burn.ts` checks the built transaction before
-  the wallet is asked. EVM: KyberSwap's router, its own executor
-  (`0x8F10B468b06c6FD214B65F87778827F7D113f996`) and nothing else gets the coin, the jar's
-  token, the dead address, exactly the amount picked, no fee, no permit, no approval, and a
-  minimum of at least the quoted route less 1%. Solana: one exact-in Jupiter route from the
-  tipper's own account into the tipper's own token account, no platform fee, 1% slippage, and
-  every other instruction checked for its exact shape (compute budget with the priority fee
-  capped at 0.001 SOL, the tipper's own token accounts, wrapping exactly the tip, closing the
-  wrapped SOL back to the tipper). Anything else is refused.
-- Each Buy & burn carries its jar's tag, `tipjar:<slug>`: a Memo on Solana, bytes after the
-  router call on EVM. Only that jar can record it.
-- What the checks cannot see is which pools KyberSwap's executor trades through. The router
-  enforces the minimum at the dead address on chain and the page refuses a minimum below the
-  quote, so KyberSwap is trusted for the route's price only. Smart-contract wallets (Safe, 4337)
-  are refused before paying, because their burns could not be listed.
-- Slippage is 1%. A swap with more than 5% price impact is refused (EVM: the route's dollar value out against in, as KyberSwap reports it; Solana: Jupiter's price impact).
-- On EVM chains (except Robinhood, which GoPlus does not cover yet) a token flagged as a honeypot
-  or one that cannot be bought is refused.
-- A jar can name any token with a route. **A jar that names a coin takes beers only when the
-  coin's launchpad confirms that one of the jar's wallets owns it**, through the owner registry
-  below, **or the coin's official X account approves the jar** (Prove with X, below). A jar names a coin with its `coin` field or with a Buy & burn token (`coin` can also
-  be set without Buy & burn; with both, they are the same token). Until confirmed, nothing can
-  be paid to the jar's wallets through the site and a plain tip is not recorded: a Buy & burn
-  jar offers only that, a jar with just a `coin` offers nothing yet. Beers open by themselves
-  once confirmed. An instance without an owner registry keeps every coin jar closed to beers.
-  Changing or removing the coin needs the same signatures as a wallet change and shows the
-  7-day warning.
-- Unless the owner is confirmed or the jar's verified file lists the token, the page warns
-  "This project has not proven it owns this token." To list it in the file, add the token to
-  the jar's entry in `tipjar.json`:
+## Coin jars
+
+A jar can name a coin, with the **Coin** field or with a Buy and burn token (with both, it is
+the same token). Stablecoins, native coins and wrapped native coins cannot be named.
+
+Anyone can make a jar that names any coin. So a coin jar takes **plain beers only once the
+coin's owner is proven**. Until then:
+
+- a jar with a Buy and burn token offers **Buy & burn only**, with the warning "This project has
+  not proven it owns this token" (a verified `tipjar.json` that lists the token removes the
+  warning),
+- a jar with only a coin offers nothing to buy,
+- the server does not record a plain beer on it.
+
+There are two ways to prove it. Either one opens beers on all the jar's chains and wallets:
+
+- [Prove with X](#prove-with-x): the coin's official X account approves the jar.
+- [Owner registry](#owner-registry): a service you configure, such as a launchpad, says one of
+  the jar's wallets owns the coin.
+
+An instance with neither set up keeps every coin jar closed to plain beers.
+
+To list your token in the verification file, add it to the jar's entry:
 
 ```json
 { "slug": "my-project", "evm": "0x…", "tokens": [{ "chain": "base", "address": "0x…" }] }
 ```
 
-- Recording reads the transaction back from chain like a tip, with the same checks plus the
-  jar's tag: on EVM a successful KyberSwap call paid in the native coin with the jar's token sent
-  to the dead address, counting the token's transfers to that address (at least the call's
-  minimum); on Solana one Jupiter route signed by the tipper into the jar's token and no other
-  program at the top level, counting the tipper's burns of that token (at least the route's
-  minimum). The jar lists burns next to tips with the amount burned, and keeps a separate
-  burned total.
-- A burn is listed at what was paid only if the burned tokens would sell for at least 70% of
-  it (asked from the same swap API when it is recorded). A real buy loses a few percent to fees
-  and price impact; a swap that sent the money elsewhere and burned dust is listed at what the
-  dust is worth, and refused under $1. This does not stop a project that owns its token's only
-  pool from buying through it and taking the liquidity back afterwards: like a project tipping
-  itself, that costs it little and inflates only its own jar's numbers. A swap API that is down
-  keeps a burn pending (tried again for a day).
-- Buy & burn runs on mainnets only: the swap APIs have no testnets. Stablecoins, wrapped native
-  coins and the native coin itself cannot be named as the burn token.
+`chain` is one of `solana`, `ethereum`, `base`, `arbitrum`, `bnb`, `robinhood`.
 
-### Owner registry (optional)
+### Prove with X
 
-Set `OWNER_REGISTRY_URL` to a service that knows who owns a token, such as a launchpad. The
-server asks
+Many coins are launched from a wallet the project does not keep, so a wallet cannot show whose
+coin it is. The coin's own X account can. When this is set up, a closed coin jar names the X
+account that can open it and shows a **Prove with X** button. Anyone can press it. Only that
+account can finish.
+
+**Where the coin's X account comes from:**
+
+- **Solana:** the token's own metadata first. The server takes the Token-2022 metadata extension
+  of the mint, or else its Metaplex metadata account, opens the file at its `uri` and reads
+  `twitter`, `x`, `extensions.twitter` and `extensions.x`. If the metadata names no profile, the
+  coin's DexScreener profile is used.
+- **EVM chains:** the coin's DexScreener profile only.
+- DexScreener is only asked on mainnet.
+
+**Which links count:** only a profile link, `x.com/<name>` or `twitter.com/<name>` (with or
+without `https://`, `www.` or `mobile.`). An X Community, a single post, a search or intent
+link, a bare `@name` or two different accounts in one source name no account. Beers stay closed
+and the jar page says why.
+
+**Reading the metadata file.** The link must be `https`, `ipfs://` or `ar://` (`ar://` is read
+through arweave.net). Each read gets 5 seconds and 64 KB, over `https` from public addresses
+only. A redirect may only stay on the same host or its `www.` twin, go from arweave.net to its
+own subdomains, or go from one of the gateways below to `<cidv1>.ipfs.<that gateway>`.
+
+A link to a valid IPFS CID (`ipfs://<cid>[/path]`, `https://<any host>/ipfs/<cid>[/path]` or
+`https://<cidv1>.ipfs.<host>[/path]`) has fallbacks. An `https` link is read as written first, an
+`ipfs://` link starts at ipfs.filebase.io. A read fails on no answer, a timeout, any status but
+200, or a body that is not a JSON object. Then the same CID and path are tried on
+ipfs.filebase.io, 4everland.io, gateway.pinata.cloud and ipfs.io, in that order, skipping the
+host already tried. At most 3 reads, 12 seconds together.
+
+If no read works, beers stay closed and DexScreener is not asked.
+
+**What the X account holder sees before signing in:** a confirm screen with the coin's network
+and address, the X account and where it was found, and every receiving wallet of the jar with
+its chains. The wallets and the jar's version come from one API answer, and the sign-in covers
+exactly those wallets. If the jar changes before X sends you back, nothing is approved and the
+page says "This jar changed after you started". The screen says: "If you are @name, these
+wallets will receive beers for this coin." It also says: "We keep your X username and X account
+number for this approval. Nothing is posted."
+
+> **Read the wallets.** Anyone can make a jar for your coin with their own wallets and send you
+> the link. If you approve it, their wallets receive the beers.
+
+**The sign-in:** X's own OAuth 2.0 screen (with PKCE) for the scopes `users.read tweet.read`.
+The server asks X once who signed in (`GET /2/users/me`), then revokes the token. It does not
+store the token and posts nothing. It stores and logs the account's username and numeric user
+ID. The sign-in must finish in the same browser within 10 minutes, works once, and counts only
+for the jar as the confirm screen showed it. It can only be started from a page on `PUBLIC_URL`.
+Other `WEB_ORIGINS` sites get 403.
+
+Each visitor gets 10 starts and 10 returns from X per 10 minutes. Each instance also makes at
+most 300 `GET /2/users/me` calls an hour, all visitors together. A call counts only once X has
+accepted the sign-in code and given a token, so made-up or expired codes do not count. Over a
+limit, the page says "Too many sign-ins right now".
+
+**After approval:**
+
+- The jar shows **✓ Approved by @name on X**.
+- One jar per coin, held by one X account. The approval belongs to the account's numeric user ID,
+  not to its username.
+- While the approval is live, a sign-in by any other X account is refused, also one that now uses
+  the same username. The page says: "This coin's jar was already proven by another X account. If
+  that is wrong, the earlier account can approve this jar instead."
+- The same X account can move the approval to another jar of the coin. The earlier jar then
+  closes (unless the owner registry names its wallet).
+- The approval ends when a receiving address changes, when the coin or Buy and burn token is
+  added, removed or changed, when the coin's official X account changes or is removed, or when it
+  is moved. Ticking another EVM chain for the same key wallet does not end it.
+- The server reads the coin's X account again once a day. This makes no X API calls. A read that
+  fails is retried hourly. After more than 3 days without a successful read, the approval ends.
+- When the coin's official X account changes, the new account can approve right away. That ends
+  the former account's approval ("the coin's X account changed"). Without a new approval, the old
+  one ends at the next daily read.
+- An approval whose X account has not been read for more than 4 days (the server was stopped, or
+  X was switched off) stops opening beers. The next daily check that reads the same account opens
+  them again. If that check cannot read it, the approval ends.
+- Once an approval has ended, for any reason, whichever account is then the coin's official X
+  can approve.
+
+**Trust limits.** This check is only as strong as the public data behind it:
+
+- Whoever can change the token's metadata, or the file it points to, can name another X account.
+  For some tokens nobody can. For others the update authority or the file host can. The server
+  does not check which.
+- DexScreener decides what a token profile says. Whoever gets a profile updated there, for
+  example with a paid profile or a community takeover, decides which account is listed.
+- The coin's data lists a username, not an account ID. If that username is given up and someone
+  else registers it, that person can approve a jar for the coin when no approval is live.
+
+### Owner registry
+
+Set `OWNER_REGISTRY_URL` to a service that knows who owns a token. The server asks:
 
 ```
 GET <OWNER_REGISTRY_URL>?chain=<chain>&token=<address>
 ```
 
-with `chain` one of `solana`, `ethereum`, `base`, `arbitrum`, `bnb`, `robinhood`, and expects
+`chain` is one of `solana`, `ethereum`, `base`, `arbitrum`, `bnb`, `robinhood`. A query string
+already in the URL is kept. The answer:
 
 ```json
 { "owners": [{ "address": "…", "source": "launch" }] }
 ```
 
-where `source` is `launch` or `claim`. A token the registry does not know, and a chain it does
-not serve, must get `200 {"owners":[]}`. Any other status (a 404 too) counts as a failure, not
-as "no owner", so a wrong `OWNER_REGISTRY_URL` cannot close every coin jar. An entry that is not
-an address on the token's chain, or has another `source`, is left out.
+`source` is `launch` or `claim`. An entry with another `source`, or whose address does not fit
+the chain, is ignored.
 
-The wallet counts when an address is the jar's own wallet on that chain (Solana: exactly; EVM:
-ignoring case, and only if the jar lists the token's chain). The server waits 5 seconds, reads
-at most 64 KB, follows no redirects and needs `https` on mainnet. An answer is kept for 5
-minutes. A failed one is asked again after 30 seconds, and the last good answer (also kept in
-the database, so a restart does not lose it) stands in for up to an hour. A plain tip claimed
-while the registry cannot be asked stays pending: the chain is read as for any tip (a
-transaction the chain does not show ends after an hour), and once the chain shows it the
-registry is asked again. Only a good answer without the jar's wallet rejects it. A plain tip
-claimed on a jar that does not take beers yet is refused and not stored; it can be sent again
-once the owner is confirmed.
+**An unknown token or a chain the service does not cover must get `200 {"owners":[]}`.** Every
+other status, a 404 included, counts as a failure and not as "no owner", so a wrong
+`OWNER_REGISTRY_URL` is not mistaken for an answer.
 
-### Prove with X (optional)
+The owner is confirmed when a listed address is the jar's own wallet on the coin's chain. On
+Solana the match is exact. On EVM it ignores case, and the jar must list the coin's chain.
 
-Most coins are launched from a wallet the project does not keep (pump.fun and other
-launchpads), so a wallet cannot prove whose coin it is. The coin's own X account can. With
-`X_CLIENT_ID` and `X_CLIENT_SECRET` set, a coin jar whose beers are closed shows which X account
-can open them and a **Prove with X** button. Anyone can start it; only that account can finish.
-
-- **The coin's official X account** comes from public data. Solana: the token's own metadata
-  first (the mint's Token-2022 metadata extension, else its Metaplex metadata account; in the
-  `uri` file the fields `twitter`, `x`, `extensions.twitter`, `extensions.x`). Then, and on every
-  EVM chain only, the token's DexScreener profile (`api.dexscreener.com/tokens/v1/<chain>/<token>`,
-  socials of type `twitter`, chain ids `solana`, `ethereum`, `base`, `arbitrum`, `bsc`,
-  `robinhood`). The metadata wins when it names an account. DexScreener is not asked on testnet.
-- **Only a profile link counts**: `x.com/<name>` or `twitter.com/<name>` (with `www.` or
-  `mobile.`, any query string). An X Community, a single post, an intent or search link, a bare
-  `@name` or two different accounts in one source name no account: beers stay closed and the jar
-  page says why.
-- **Reading safely**: metadata files over https only (`ipfs://` and `ar://` through the
-  ipfs.io and arweave.net gateways), public addresses only, at most 64 KB and 5 seconds, no
-  redirects to another site. A metadata read that fails is a failure: the DexScreener answer
-  is not used in its place, and nothing opens. Answers are kept 5 minutes (failures 30 seconds);
-  an approval always reads fresh.
-- **The sign-in**: a confirm screen shows the coin, the X account and the jar's receiving
-  wallets ("If you are @name, these wallets will receive beers for this coin"). Then X's own
-  sign-in (OAuth 2.0 with PKCE, scopes `users.read tweet.read`). The server asks X once who
-  signed in (`GET /2/users/me`) and revokes the token; the token is never stored. The sign-in is
-  bound to the jar as the confirm screen showed it, must finish in the same browser within 10
-  minutes, and works once.
-- **One jar per coin**: approving another jar moves the approval there, and the first jar
-  closes (unless the owner registry names its wallet).
-- **An approval ends** when the jar's wallets or coin change, or when the coin's official X
-  account changes or is removed (read again once a day; this needs no X call). A daily read that
-  fails keeps the approval and is tried hourly, for up to 3 days. The X account can approve
-  again at any time.
-- Not set: no button, the routes answer 404, and stored approvals open nothing.
-
-**Your own X app.** Every instance uses its own app. At https://developer.x.com create a project
-and an app, then under User authentication settings:
-
-| Setting | Value |
+| Behaviour | Value |
 |---|---|
-| App permissions | Read |
-| Type of app | Web App, Automated App or Bot (a confidential client) |
-| Callback URI / Redirect URL | `<PUBLIC_URL>/api/x/callback`, e.g. `https://buymeabeer.xyz/api/x/callback` |
-| Website URL | `<PUBLIC_URL>` |
+| Timeout | 5 seconds |
+| Largest answer | 64 KB |
+| Redirects | not followed |
+| Protocol | `https` (`http` allowed on testnet only), no login in the URL |
+| A good answer is cached | 5 minutes |
+| A failed request is retried after | 30 seconds |
+| During an outage | the last good answer stands in for up to 1 hour, also after a restart |
 
-Copy the OAuth 2.0 **Client ID** to `X_CLIENT_ID` and the **Client Secret** to `X_CLIENT_SECRET`
-(not the API key and secret of OAuth 1.0a). `PUBLIC_URL` must be the https address people use,
-because the sign-in cookie is `Secure` and X only returns to the registered address. X API access
-is pay per use with prepaid credits: each completed sign-in costs one user lookup. The server
-allows at most 300 sign-ins an hour and 10 per visitor per 10 minutes.
+A beer claimed while the registry cannot be asked stays pending. Once the chain shows it, the
+registry is asked again. Only a good answer without the jar's wallet rejects it. A beer claimed
+on a jar that is closed is refused and not stored, and can be sent to the API again after the
+jar opens.
 
-### For other services
+Trust limit: the registry operator decides who owns a coin on your instance.
 
-- `GET /api/jars/<name>` includes `burnProven`, `burnProof` (`"file"`, `"registry"`, `"x"` or
-  `null`), `tipsAllowed`, `ownerProof` (how a coin jar's beers were opened: `"registry"`, `"x"`
-  or `null`) and `ownerX` (the coin's X handle when `ownerProof` is `"x"`).
-- `GET /api/jars/<name>/x` (with Prove with X set up): the coin's official X account and this
-  jar's approval, live or why it ended.
-- `GET /api/jars?token=<chain>:<address>` returns `{"jars": [...]}`: the jars whose coin (`coin`
-  or Buy & burn token) is that token, the registry's confirmed owner first, then the jar the coin's X account approved, then newest first, at most 20, each shaped like `GET /api/jars/<name>`. Any
-  wallet owner can make a jar that names any coin, so check `tipsAllowed` (or, for a jar with
-  plain tips switched off, `burnProof: "registry"` or `"x"`).
+## Buy and burn
 
-To call the API from another site's pages, add that origin to `WEB_ORIGINS`.
+A jar can name one token. The jar page then offers **Buy a beer** and **Buy & burn** (or only
+the latter). Buy and burn swaps the supporter's money into that token and burns it in the same
+transaction. No tokens go to the project or to the site. The site and the project take no fee.
+Pool fees, token taxes and the network fee still apply.
 
-## What a tip transaction looks like
+| Chain | Pay with | Swap | Burn |
+|---|---|---|---|
+| Ethereum, BNB Chain, Base, Arbitrum, Robinhood Chain | the native coin | KyberSwap, router `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5` | the swap sends the tokens to `0x000000000000000000000000000000000000dEaD` |
+| Solana | SOL, USDC or USDT | Jupiter, program `JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4` | `burnChecked` in the same transaction |
+
+**What the supporter signs:** one transaction. The browser builds it and checks it before the
+wallet is asked.
+
+- **EVM:** a KyberSwap swap paid in the native coin, so no token approval. The call must go to
+  KyberSwap's router and executor, buy the jar's token, send it to the dead address, spend
+  exactly the amount picked, have no fee and no permit, and set a minimum no lower than the
+  quote less 1%.
+- **Solana:** a Jupiter exact-in route from the supporter's account into the supporter's own
+  token account, then a burn of the guaranteed minimum. If the swap fills better, the extra
+  stays with the supporter. Every instruction is checked, no platform fee is allowed and the
+  priority fee is capped at 0.001 SOL. A first purchase of a token also opens a token account
+  (about 0.002 SOL, paid by the supporter).
+
+Limits and checks:
+
+- Slippage is 1%. A swap with more than 5% price impact is refused.
+- On Ethereum, BNB Chain, Base and Arbitrum, a token that GoPlus flags as a honeypot or as
+  impossible to buy is refused. A buy tax is shown. GoPlus is not asked for Solana or Robinhood
+  Chain, and a token it does not answer for is not refused.
+- Smart-contract wallets are refused before paying on EVM, because their burns cannot be listed.
+- Buy and burn works on mainnet only.
+- KyberSwap chooses the pools. The router enforces the minimum on chain, so KyberSwap is trusted
+  for the price of the route.
+
+Each burn carries the tag `tipjar:<name>` (a Memo on Solana, extra bytes after the call on EVM),
+so only that jar can record it. The server reads it back from the chain like a beer. A burn is
+listed at what was paid only if the burned tokens would sell for at least 70% of it. Otherwise
+it is listed at what they are worth, and refused under $1. If the swap API is down, the burn
+stays pending and is retried for a day. A project that controls its token's only pool can still
+inflate its own numbers.
+
+## Share your jar
+
+Open `buymeabeer.xyz/<name>/share`. It has the link, a **Post on X** button, a QR code, the
+website button and the README badge, ready to copy.
+
+### Website button
+
+Paste before the closing `</body>` tag:
+
+```html
+<script src="https://buymeabeer.xyz/embed.js" data-jar="my-project" async></script>
+```
+
+With options:
+
+```html
+<script src="https://buymeabeer.xyz/embed.js" data-jar="my-project"
+  data-label="Buy us a beer" data-theme="dark" data-corner="left" async></script>
+```
+
+| Attribute | Meaning |
+|---|---|
+| `data-jar` | the jar's link name (required) |
+| `data-label` | the button text, up to 40 characters. Default "Buy me a beer", or "Buy & burn" with `data-mode="burn"` |
+| `data-theme` | `amber` (default), `dark` or `light` |
+| `data-corner` | `right` or `left`: the button floats in that bottom corner |
+| `data-mode` | `burn`: opens the jar on Buy & burn |
+
+A click opens the jar in a small window where the supporter connects a wallet. If the popup is
+blocked, the jar opens in a new tab. On your page the script only draws the button, in a closed
+shadow root. It loads no wallet code, no fonts and no tracking.
+
+### README badge
+
+```markdown
+[![Buy me a beer](https://buymeabeer.xyz/badge/my-project.svg)](https://buymeabeer.xyz/my-project)
+```
+
+It reads like "beer | $1.2k from 312" (total and number of beers), or "beer | buy one" before
+the first one. A jar that only does Buy and burn counts its burns.
+
+### Link previews
+
+A jar link posted on X, Discord or Telegram shows a card with the project's name, logo,
+verified domain and total. The picture is `/og/<name>.png` (1200x630). The card draws Latin,
+Greek and Cyrillic; a name in another script is shown as the link name. A logo that is an
+outside link must be a PNG, JPEG or WebP of at most 1 MB and 16 million pixels, or the card
+shows initials.
+
+## Sending a beer
+
+On the jar page a supporter sees the project's name, links, Verified or Unverified status, the
+total so far, recent beers and the receiving addresses. Then:
+
+1. Pick an amount and a network, and what to pay with.
+2. Add a name (up to 32 characters) and a message (up to 140). Both optional, no links.
+3. Connect a wallet. The page shows the coin amount and the address it goes to.
+4. Approve the transaction in the wallet. Check the recipient there.
+
+**Wallets that work:**
+
+- EVM chains: browser wallets such as MetaMask or Rabby. WalletConnect (QR code, mobile
+  wallets) appears if the instance has a project ID configured.
+- Solana: wallets that register in the browser through the Wallet Standard, such as Phantom,
+  Solflare or Backpack.
+
+### What the transaction is
 
 | Pay with | Transaction |
 |---|---|
-| ETH / BNB | value transfer to the project, no data, 21,000 gas |
-| USDC / USDT on EVM | `transfer(project, amount)` on the token contract, no value |
+| ETH or BNB | a value transfer to the project, no data |
+| USDC or USDT on EVM | `transfer(project, amount)` on the token contract |
 | SOL | one `SystemProgram.transfer` |
-| USDC / USDT on Solana | create the project's token account if missing (idempotent, tipper pays the one-off rent), then `transferChecked`. Legacy transaction, no lookup table, one signer |
+| USDC or USDT on Solana | create the project's token account if it is missing, then `transferChecked`. Legacy transaction, one signer |
 
-Tokens come from a fixed allowlist (`packages/core/src/assets.ts`), never from user input.
-Stablecoins count as $1. Native coins are priced with Chainlink's ETH, BNB and SOL feeds on
-Ethereum mainnet, read over a public RPC (no API key). The amount is rounded up so a tip is never
-below the dollar amount picked, and a feed older than its heartbeat plus one hour is refused.
+On Solana, the first person to send a project a stablecoin pays the one-off rent for its token
+account (about 0.002 SOL). The first SOL beer to a brand new wallet must be at least
+0.00089088 SOL.
 
-## Run it
+### How a beer is recorded
 
-Needs Node 20+.
+There is no indexer. When the wallet returns the transaction ID, the page posts it to the API,
+and the API reads that transaction from the chain. It counts only if:
+
+- it succeeded and has enough confirmations (3 blocks on Ethereum and BNB Chain, 1 on Base,
+  Arbitrum and Robinhood Chain, `confirmed` on Solana),
+- it paid the jar's wallet with one listed coin: on EVM a direct native transfer or `Transfer`
+  events of a listed token, on Solana a top-level transfer to the wallet or its token account,
+- the money stayed: what left the jar wallet again in the same transaction is subtracted, and a
+  Solana transaction signed by the jar wallet does not count,
+- it is worth $1 to $10,000 (native coins get 5% slack for price movement),
+- it is at most 24 hours old,
+- no jar has recorded it before.
+
+If the tab is closed, the server keeps checking. A claim is dropped after an hour in which the
+chain has not shown the transaction, and can be claimed again. Failures of the server's own RPC
+or price source do not reject a beer for a day.
+
+Beers sent straight to the address, outside the page, are not listed. Native coins sent by a
+smart-contract wallet (an internal transfer) are not recognised.
+
+### What can and cannot be faked
+
+The amount, coin, sender and chain are read from the chain. A listed beer moved real money to
+the jar's wallet.
+
+Names and messages are **not signed**:
+
+- Anyone can type any name, including someone else's.
+- Anyone who sees a transaction ID can post it to the API. Text is only accepted from a claim
+  made before the transaction was mined or within 2 minutes after. If two claims bring
+  different text in that window, both texts are removed.
+- If the sender wrote no name or message, or sent outside the page, someone else who claims the
+  transaction first in that window can attach their own text to it.
+- A project can pay itself from another wallet to raise its own total.
+
+The project can hide any name and message, or remove the beer from the list.
+
+## Host your own
+
+One Docker image serves the site, the API, `embed.js`, badges, link previews and an RPC proxy.
+It needs a Postgres database and a domain with TLS.
+
+### Quick start with Docker
+
+```bash
+git clone https://github.com/uptokendev/tipjar
+cd tipjar
+docker build -t tipjar .
+docker run -p 8787:8787 --env-file tipjar.env tipjar
+```
+
+`tipjar.env` is a file you write, with the settings below. A small mainnet setup:
+
+```
+DATABASE_URL=postgres://user:password@dbhost:5432/tipjar
+NETWORK=mainnet
+WEB_ORIGINS=https://beer.example.org
+PUBLIC_URL=https://beer.example.org
+TRUST_PROXY=1
+RPC_ETHEREUM=https://…
+RPC_BASE=https://…
+RPC_ARBITRUM=https://…
+RPC_BNB=https://…
+RPC_ROBINHOOD=https://…
+RPC_SOLANA=https://…
+```
+
+The Docker image builds the website for **mainnet**, but the server defaults to **testnet**, so
+set `NETWORK=mainnet`. For a testnet instance, build with `--build-arg VITE_NETWORK=testnet`
+and set `NETWORK=testnet`. The two must match.
+
+The server applies the database migrations in `apps/api/src/migrations` on every start.
+
+**Upgrading:** migration `010_x_owner.sql` also marks every beer removed before it as hidden. If
+the jar puts such a beer back, its name and message stay hidden until the jar shows them.
+
+### Settings
+
+The server reads environment variables. It does not load a `.env` file by itself.
+
+| Name | Required | Default | What it does |
+|---|---|---|---|
+| `DATABASE_URL` | yes | none | Postgres connection string |
+| `NETWORK` | yes on mainnet | `testnet` | `testnet` or `mainnet` |
+| `WEB_ORIGINS` | yes when hosted | `http://localhost:5173` | Comma separated addresses of the website. Other origins are refused when signing, claiming, uploading and using the RPC proxy. X sign-in starts from `PUBLIC_URL` only |
+| `PUBLIC_URL` | recommended | first `WEB_ORIGINS` entry | The address people use. It goes into link previews and uploaded logo links, and X returns to it |
+| `PORT` | no | `8787` | Port the server listens on (plain HTTP) |
+| `TRUST_PROXY` | behind a proxy | off | `1`: rate limits use the last `X-Forwarded-For` entry |
+| `RPC_ETHEREUM` | on mainnet | public RPC on testnet | RPC used to check signatures, read beers and serve the proxy |
+| `RPC_BASE` | on mainnet | public RPC on testnet | same, for Base |
+| `RPC_ARBITRUM` | on mainnet | public RPC on testnet | same, for Arbitrum |
+| `RPC_BNB` | on mainnet | public RPC on testnet | same, for BNB Chain |
+| `RPC_ROBINHOOD` | on mainnet | public RPC on testnet | same, for Robinhood Chain |
+| `RPC_SOLANA` | on mainnet | public RPC on testnet | same, for Solana |
+| `PRICE_RPC` | no | `RPC_ETHEREUM` on mainnet, a public RPC on testnet | Ethereum mainnet RPC for the server's Chainlink prices |
+| `RPC_PROXY_PER_MINUTE` | no | `3000` (minimum 60) | RPC calls per minute through the proxy, all visitors together |
+| `OWNER_REGISTRY_URL` | no | off | [Owner registry](#owner-registry) for coin jars |
+| `X_CLIENT_ID` | no | off | Turns on [Prove with X](#prove-with-x) |
+| `X_CLIENT_SECRET` | with `X_CLIENT_ID` | none | The server will not start with the ID and no secret |
+| `WEB_DIST` | no (Docker sets it) | off | Folder of the built website. Set: the server serves the whole site |
+
+Website settings are fixed **when the image is built** (`--build-arg`). They end up in public
+JavaScript, so never put a secret in one.
+
+| Build argument | Default in Docker | What it does |
+|---|---|---|
+| `VITE_NETWORK` | `mainnet` | `mainnet` or `testnet` |
+| `VITE_RPC_PROXY` | `1` | The page reads the chain through your server's RPC proxy |
+| `VITE_WALLETCONNECT_PROJECT_ID` | empty | Turns on WalletConnect for EVM wallets |
+| `VITE_HOST_JAR` | empty | Link name of your own jar, offered after a paid beer and in the footer |
+| `VITE_HOST_NAME` | empty | Your name on that offer |
+| `VITE_HOST_VERIFIED` | empty | The domain or `github.com/org/repo` that must have verified that jar, or nothing is shown |
+
+Outside Docker the website also reads `VITE_API_URL` (only when the API is on another origin),
+`VITE_RPC_<CHAIN>` (overrides the proxy for one chain) and `VITE_PRICE_RPC` (browser price
+reads, a public Ethereum RPC by default). See `apps/web/.env.example`. The Dockerfile does not
+pass these three through.
+
+### WalletConnect project ID
+
+Without it, EVM visitors need a browser wallet. To add QR and mobile wallets, create a project
+at [dashboard.reown.com](https://dashboard.reown.com) (Reown, formerly WalletConnect Cloud),
+allow your domain there, and build with
+`--build-arg VITE_WALLETCONNECT_PROJECT_ID=<your project ID>`.
+
+### Domain and TLS
+
+The server speaks plain HTTP. Put a reverse proxy that handles TLS in front of it (Traefik,
+nginx, Caddy or your hosting platform) and set `TRUST_PROXY=1`. Without it, every visitor looks
+like the proxy and shares one rate limit. The setting expects the proxy to append the visitor's
+address to `X-Forwarded-For`.
+
+`WEB_ORIGINS` must contain your site's own address, or the site's requests are refused with
+"Unknown site". Add another origin only for a site you trust: it may call the API from the
+browser and request signatures for its own domain.
+
+Set `PUBLIC_URL` before people upload logos, because the address is saved on the jar.
+
+Run one server process. Rate limits are kept in memory.
+
+**Split deployments.** X sign-in works only when the website runs on `PUBLIC_URL` and reaches
+its API on the same host, which is the normal setup where the API serves the site. A website
+built with `VITE_API_URL` on another domain, or opened on another address than `PUBLIC_URL`,
+does not show **Prove with X**, and the jar editor does not mention X.
+
+### RPC proxy
+
+`POST /api/rpc/<chain>` passes the page's chain reads and transaction sends to your `RPC_*`
+providers, so provider keys stay on the server. It only accepts your `WEB_ORIGINS` and a fixed
+list of read and send methods, at most 10 calls per batch and 20 accounts per
+`getMultipleAccounts`, with answers up to 4 MB. Limits: 300 calls a minute per visitor and
+`RPC_PROXY_PER_MINUTE` in total. The origin check stops other websites, not scripts, so keep the
+total under your provider plan.
+
+### Health check
+
+`GET /api/health` returns `{"ok":true,"network":"mainnet","xSignIn":false,"xCallback":null}`.
+When `X_CLIENT_ID` is set, `xSignIn` is `true` and `xCallback` is
+`<PUBLIC_URL>/api/x/callback`. The website uses these to decide whether to offer X sign-in. The
+Docker image checks this route every 30 seconds.
+
+### Set up the X app
+
+Optional. It turns on [Prove with X](#prove-with-x). Every instance uses its own X app. The
+names of the screens below are X's and can change.
+
+1. Go to [developer.x.com](https://developer.x.com) and sign in with the X account that will own
+   the app. Sign up for API access if asked.
+2. In the developer console, create a **Project**, then an **App** inside it.
+3. Open the app's settings, find **User authentication settings** and press **Set up**.
+4. **App permissions:** choose **Read**.
+5. **Type of App:** choose **Web App, Automated App or Bot**. This is a confidential client.
+6. **Callback URI / Redirect URL:** `https://<your PUBLIC_URL host>/api/x/callback`, for example
+   `https://beer.example.org/api/x/callback`. It must match exactly.
+7. **Website URL:** `https://<your PUBLIC_URL host>`.
+8. Save.
+9. Copy the **OAuth 2.0 Client ID** and **Client Secret** (also under **Keys and tokens**).
+   These are different from the API key and API key secret of OAuth 1.0a, which will not work.
+10. Set them as `X_CLIENT_ID` and `X_CLIENT_SECRET` on your server.
+11. Set `PUBLIC_URL` to the `https://` address people use. With X set up and an `http://`
+    address the server will not start (localhost is the exception).
+12. X API access is pay per use with prepaid credits. Load credits in the developer console
+    ([X pricing](https://docs.x.com/x-api/getting-started/pricing)).
+13. Restart the server. On your `PUBLIC_URL`, open a closed coin jar whose coin lists an X
+    account and check that **Prove with X** appears.
+
+You do not pick scopes in the console: the site asks for `users.read tweet.read` itself. A
+sign-in that X accepts reads one user (`GET /2/users/me`), also when the wrong account signed
+in. The daily recheck makes no X calls. Each instance makes at most 300 of these calls an hour.
+Without `X_CLIENT_ID` the X check is off.
+
+## For developers
+
+### Repo layout
+
+```
+packages/core   chains, token list, jar format, wallet proof messages, the tipjar.json file,
+                transaction builders, reading a beer or burn back from chain, prices, the mug
+packages/embed  the website button (embed.js)
+apps/api        Hono + Postgres: jars, proofs, beers, verification, X check, badge, previews,
+                RPC proxy
+apps/web        Vite + React: jar page, create and edit, share page
+```
+
+### Run it locally
+
+Needs Node 20 or newer.
 
 ```bash
 npm install
-npm run dev:api        # API on http://localhost:8787 with an in-process Postgres (PGlite)
-npm run dev            # web on http://localhost:5173 (testnet)
+npm run dev:api    # "dev-lite": API on http://localhost:8787 with in-process Postgres (PGlite)
+npm run dev        # website on http://localhost:5173, testnet
 ```
 
-Open `/new` to create a jar with your test wallets, or `/` and "Try it on testnet" for a preview
-jar that is not saved.
+Open `http://localhost:5173/new` to create a jar with test wallets, or `/` and **Try it on
+testnet** for a preview jar that is not saved.
 
-For a real database, run the API with `DATABASE_URL` set (`npm start -w @tipjar/api`); it applies
-the migrations in `apps/api/src/migrations` on start. Settings: `apps/api/.env.example` and
-`apps/web/.env.example`.
+`dev:lite` keeps data in memory. Set `PGLITE_DIR=./.pglite` to keep it on disk. `DEV_JARFILES`
+can point to a JSON file of `{ "<file URL>": "<file text>" }` that stands in for websites when
+testing verification.
 
-## Tests
+With a real database, without Docker:
 
 ```bash
-npm test               # unit tests: core + API (API tests run on an in-process Postgres)
-npm run test:local     # real tips on a local Solana validator and anvil, real ERC-1271 checks on two anvil chains
-npm run verify:assets  # reads every allowlisted token and Chainlink feed from the real chains
-npm run test:fork      # Buy & burn through the real KyberSwap and Jupiter APIs, run on local mainnet forks
+DATABASE_URL=postgres://… npm run dev -w @tipjar/api   # API with reload
+
+npm run build                                           # website into apps/web/dist
+DATABASE_URL=postgres://… WEB_DIST="$PWD/apps/web/dist" npm start -w @tipjar/api
 ```
 
-`test:fork` reads mainnet but never sends to it. It forks Base and BNB Chain with anvil and buys
-DEGEN and CAKE through KyberSwap's live route to the dead address. For Solana it clones the
-accounts of a live Jupiter SOL to BONK route into a local `solana-test-validator`, then swaps and
-burns there. Each run checks the tokens arrived or the supply dropped by the burned amount, and
-reads the transaction back with the same checks the API uses. It needs public RPCs and the swap
-APIs, so it is not part of CI. Optional settings: `BASE_FORK_RPC`, `BNB_FORK_RPC`,
-`SOLANA_FORK_RPC`.
+Example settings: `apps/api/.env.example` and `apps/web/.env.example`.
 
-`test:local` needs `solana-test-validator` (Agave) and `anvil` (Foundry) on your PATH. It starts
-both on spare ports with a throwaway ledger and covers: SOL to a new wallet, the SOL rent
-minimum, SPL token to a wallet without a token account (rent paid by the tipper), a second tip
-(no extra rent), Token-2022, a multisig vault (off-curve) recipient, recipient checks, native
-ETH, a standard ERC-20, and a USDT-style token whose `transfer` returns nothing. The same tests
-read each tip back with the tip checks (and refuse tips to another wallet, unlisted tokens,
-reverted transfers and two coins in one transaction). The API's local tests record a tip end to
-end on an anvil chain running as Base Sepolia, and deploy an ERC-1271 wallet on one chain and an attacker's wallet at the same address on a
-second chain, and checks that a jar listing both chains is refused.
+### Tests
 
-## License
+```bash
+npm run typecheck
+npm test                          # unit tests for core and API (API on PGlite)
+npm run test:pg -w @tipjar/api    # API unit tests on a real Postgres, set TEST_DATABASE_URL
+npm run test:local                # real transfers on a local Solana validator and anvil
+npm run test:fork                 # Buy and burn through KyberSwap and Jupiter on mainnet forks
+npm run verify:assets             # reads every listed token and price feed from the real chains
+```
 
-MIT
+`test:local` needs `solana-test-validator` (Agave) and `anvil` (Foundry) on your `PATH`.
+`test:fork` needs those too, plus public RPCs and the swap APIs. It reads mainnet and sends
+nothing to it. Optional: `BASE_FORK_RPC`, `BNB_FORK_RPC`, `SOLANA_FORK_RPC`.
+
+### CI
+
+`.github/workflows/ci.yml` runs on pull requests and on pushes to `main`: typecheck, unit tests,
+API tests on Postgres 17, the website build, and `test:local`. It does not run `test:fork`,
+`verify:assets` or a Docker build.
+
+### API reference
+
+JSON API. Browsers on other websites may call it only if their origin is in `WEB_ORIGINS`.
+Limits are per IP address (per /64 for IPv6) and answer 429 when exceeded. "Read" routes share
+one limit of 600 a minute. "Write" routes share one limit of 20 an hour. Request bodies are
+capped at 32 KB, logo uploads at 2 MB. "Site only" means the request must carry an `Origin`
+header from `WEB_ORIGINS`.
+
+| Method and path | Purpose | Limit |
+|---|---|---|
+| `GET /api/health` | `ok`, `network`, `xSignIn` and `xCallback` | none |
+| `GET /api/jars/:slug` | one jar | read |
+| `GET /api/jars?token=<chain>:<address>` | jars for a coin, at most 20: the registry's owner first, then the X-approved jar, then newest | read |
+| `GET /api/slugs/:slug` | is this link name free | read |
+| `POST /api/challenges` | message to sign for one wallet, action and jar (site only) | 30 / 10 min |
+| `POST /api/jars` | create a jar, with signatures | write |
+| `PUT /api/jars/:slug` | change a jar, with signatures | write |
+| `POST /api/logos` | upload a logo, the image is the body, answers `{"id", "url"}` (site only) | 20 / 10 min, 2,000 / hour in total |
+| `GET /logos/:hash.png` | an uploaded logo | 1,200 / min |
+| `POST /api/tips` | claim a beer or burn by transaction ID (site only) | 60 / 10 min |
+| `GET /api/jars/:slug/tips` | totals and recent beers. `before`, `limit` (1 to 50), `include=removed` | read |
+| `GET /api/jars/:slug/tips/:chain/:tx` | state of one claim | read |
+| `POST /api/jars/:slug/tips/:id/visibility` | hide, show or remove a beer, with a signature | write |
+| `GET /api/jars/:slug/verification` | verification per place | read |
+| `POST /api/jars/:slug/verification` | read the files again (site only) | 10 / 10 min, once per 30 s per jar |
+| `GET /api/tokens/:chain/:address` | symbol, decimals and token check | read |
+| `GET /api/jars/:slug/x` | the coin's X account and this jar's approval | read |
+| `POST /api/x/start` | begin Sign in with X, form post (from `PUBLIC_URL` only) | 10 / 10 min |
+| `GET /api/x/callback` | X returns here | 10 / 10 min, 300 `users/me` calls / hour in total |
+| `POST /api/rpc/:chain` | RPC proxy (site only) | 300 calls / min, `RPC_PROXY_PER_MINUTE` in total |
+| `GET /badge/:slug.svg` | README badge | read |
+| `GET /og/:slug.png` | link preview picture (`default.png` is the generic one) | 240 / min |
+
+The three X routes answer 404 when X is not set up.
+
+A jar's JSON includes `verified` (the badges), `tipsAllowed`, `burnProven`, `burnProof`
+(`"file"`, `"registry"`, `"x"` or `null`), `ownerProof` (`"registry"`, `"x"` or `null`),
+`ownerX` and `walletsChangedAt`. If you list jars for a coin in your own product, check
+`tipsAllowed` (or, for a jar with plain beers off, `burnProof` of `"registry"` or `"x"`): anyone
+can make a jar that names any coin.
+
+## Security model
+
+**Money.** Beers move from the supporter's wallet to the project's wallet. The server has no
+wallet keys and cannot move funds.
+
+**What the server does control** is the page and the jar data. Someone who takes over a server,
+its database or its domain could show another address or build another transaction. Supporters
+should check the recipient in their wallet before approving. Pages of the site cannot be put in
+a frame when the API serves them.
+
+**Who can change a jar:** through the site and API, only someone who can sign with a wallet on
+it. There is no admin route. Whoever runs the database can edit it directly.
+
+**What is stored:** jar details and receiving addresses; signed messages and signatures; beer
+records (transaction ID, sender address, amount, name, message); uploaded logos; verification
+results; owner registry answers; X approvals (account ID and username, also written to the
+server log). No passwords, emails, private keys or X tokens. The application keeps IP addresses
+in memory for rate limits and does not write them to the database. Your proxy or host may log
+them.
+
+**Rate limits and caps:** listed in the [API reference](#api-reference). At most 5,000 unconfirmed
+claims in total and 200 per jar. When full, new claims get a "try again" answer.
+
+**Outside URLs.** Verification files, outside logos, token metadata files and DexScreener
+answers are read with `apps/api/src/safefetch.ts`: `https` on port 443, no login in the URL,
+every resolved address must be public (checked in the connection's own DNS lookup, so DNS
+rebinding does not get past it), at most 3 redirects and only within the same site (arweave.net
+may redirect to its subdomains, and an IPFS gateway to the CID's subdomain on itself), with size
+and time limits. `OWNER_REGISTRY_URL` and `RPC_*` are
+set by the operator and are trusted.
+
+**Report a vulnerability** privately: open the repo's **Security** tab and press
+[**Report a vulnerability**](https://github.com/uptokendev/tipjar/security/advisories/new). Do not
+open a public issue for security problems.
+
+## License and contributing
+
+[MIT](LICENSE). The fonts in `apps/api/assets/fonts` are under the SIL Open Font License.
+
+Issues and pull requests are welcome on
+[github.com/uptokendev/tipjar](https://github.com/uptokendev/tipjar). Security problems go through
+the [private report](#security-model), not an issue. Before opening a pull
+request, run `npm run typecheck` and `npm test`. If you change the token list or a price feed,
+run `npm run verify:assets`. If you change how a transaction is built or read, run
+`npm run test:local`.

@@ -24,7 +24,7 @@ describe("migration 010 on a database with data", () => {
       await tip("0x1", false, true); // removed by the old code, which cleared hidden
       await tip("0x2", false, false);
       await tip("0x3", true, false);
-      expect(await migrate(db)).toEqual(["010_x_owner.sql", "011_jar_wallets.sql"]);
+      expect(await migrate(db)).toEqual(["010_x_owner.sql", "011_jar_wallets.sql", "012_x_link.sql"]);
       const { rows } = await db.query<{ tx_hash: string; hidden: boolean; removed: boolean }>("select tx_hash, hidden, removed from tips order by tx_hash");
       expect(rows).toEqual([
         { tx_hash: "0x1", hidden: true, removed: true },
@@ -50,7 +50,7 @@ describe("migration 011 on a database with data", () => {
         `insert into jars (slug, name, evm_address, evm_chains, solana_address, created_at, updated_at)
          select 'jar-' || i, 'Jar', '0xAbC' || i, '{base}', 'Sol' || i, now(), now() from generate_series(1, 500) i`,
       );
-      expect(await migrate(db)).toEqual(["011_jar_wallets.sql"]);
+      expect(await migrate(db)).toEqual(["011_jar_wallets.sql", "012_x_link.sql"]);
       expect((await jarsByWallet(db, "evm", "0xabc7")).map((r) => r.slug)).toEqual(["jar-7"]);
       expect((await jarsByWallet(db, "solana", "Sol7")).map((r) => r.slug)).toEqual(["jar-7"]);
 

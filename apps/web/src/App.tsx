@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, type ReactNode } from "react";
 import { getJar } from "./api";
 import { Beer } from "./components/Beer";
+import { HeaderWallet } from "./components/HeaderWallet";
 import { JarEditor } from "./components/JarEditor";
 import { ShareJar } from "./components/ShareJar";
 import { NETWORK, REPO_URL } from "./config";
@@ -81,6 +82,7 @@ export function App() {
               Make your own jar
             </a>
           </nav>
+          <HeaderWallet />
         </header>
       )}
       <main className="main">

@@ -58,6 +58,16 @@ export async function getXStatus(slug: string): Promise<XStatus | null> {
   }
 }
 
+/** What this instance has switched on. */
+export interface Health {
+  ok: boolean;
+  network: string;
+  /** "Prove with X" is set up (X_CLIENT_ID on the API). */
+  xSignIn?: boolean;
+}
+
+export const getHealth = () => request<Health>("GET", "/api/health");
+
 /** The confirm screen posts a form here (a real page load, so the browser follows on to X). */
 export const xStartUrl = () => `${API_URL}/api/x/start`;
 

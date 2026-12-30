@@ -83,6 +83,8 @@ describe("X sign-in is off without X_CLIENT_ID", () => {
   it("no routes, and a stored approval opens nothing", async () => {
     await start({ x: false });
     await makeJar("acme");
+    // The jar editor reads this to leave X sign-in out of its text.
+    expect((await s!.call("GET", "/api/health")).body).toMatchObject({ ok: true, xSignIn: false });
     expect((await s!.call("GET", "/api/jars/acme/x")).status).toBe(404);
     expect((await startSignIn("acme", { version: 1 })).status).toBe(404);
     expect((await s!.app.request("/api/x/callback?code=c&state=acme.x")).status).toBe(404);
@@ -100,6 +102,7 @@ describe("X sign-in is off without X_CLIENT_ID", () => {
 describe("starting a sign-in", () => {
   it("shows the coin, the official X and the jar's version for the confirm screen", async () => {
     await start();
+    expect((await s!.call("GET", "/api/health")).body).toMatchObject({ ok: true, xSignIn: true });
     await makeJar("acme");
     expect(await xStatus("acme")).toEqual({ coin: { chain: "base", token: TOKEN }, version: 1, official: OFFICIAL, approval: null });
     s!.officialXs.set(COIN, { status: "failed", reason: "Solana RPC: https://secret-rpc.example answered 401" });
@@ -325,6 +328,71 @@ describe("one jar per coin", () => {
     expect(await list()).toEqual(["x-jar", "newest", "registry-jar"]);
     r.known.set(COIN, [{ address: wallet.address, source: "launch" }]);
     expect(await list()).toEqual(["registry-jar", "x-jar", "newest"]);
+  });
+});
+
+describe("a reused handle", () => {
+  // X hands a released name to a new account: the same handle, another X user id.
+  const NEWCOMER = { id: "9999", username: "CoinOfficial" };
+  const holder = async (slug: string) =>
+    (await s!.db.query<{ x_user_id: string; lapsed_at: Date | null; lapse_reason: string | null }>("select x_user_id, lapsed_at, lapse_reason from x_approvals a join jars j on j.id = a.jar_id where j.slug = $1", [slug])).rows[0];
+
+  it("another X account cannot move or replace a live approval", async () => {
+    await start();
+    await makeJar("first");
+    await makeJar("second");
+    expect((await signIn("first")).result).toEqual({ x: "approved" });
+    s!.clock.advance(1000);
+    expect((await signIn("second", NEWCOMER)).result).toEqual({ x: "taken" });
+    expect((await signIn("first", NEWCOMER)).result).toEqual({ x: "taken" });
+    expect(await get("first")).toMatchObject({ tipsAllowed: true, ownerProof: "x", ownerX: "CoinOfficial" });
+    expect((await get("second")).tipsAllowed).toBe(false);
+    expect(await holder("first")).toMatchObject({ x_user_id: OWNER.id, lapsed_at: null });
+    expect(await holder("second")).toBeUndefined();
+    expect((await s!.call("GET", `/api/jars?token=${COIN}`)).body.jars[0].slug).toBe("first");
+  });
+
+  it("the same X account may still move it to another jar", async () => {
+    await start();
+    await makeJar("first");
+    await makeJar("second");
+    await signIn("first");
+    s!.clock.advance(1000);
+    // Renamed on X since: the user id is what counts.
+    expect((await signIn("second", { id: OWNER.id, username: "CoinOfficial" })).result).toEqual({ x: "approved" });
+    expect((await get("second")).tipsAllowed).toBe(true);
+    expect(await holder("first")).toMatchObject({ lapse_reason: "moved" });
+  });
+
+  it("another account may approve once the earlier approval lapsed, for any reason", async () => {
+    await start();
+    const { jar, wallet } = await makeJar("first");
+    await makeJar("second");
+    await signIn("first");
+    // Lapsed by a wallet change that no recheck has written down yet.
+    s!.clock.advance(1000);
+    const other = evmSigner();
+    const moved = { ...jar, wallets: { evm: { address: other.address, chains: ["base", "ethereum"] } } };
+    expect((await s!.call("PUT", "/api/jars/first", { jar: moved, proofs: [await s!.prove(wallet, "edit", moved), await s!.prove(other, "edit", moved)] })).status).toBe(200);
+    expect(await holder("first")).toMatchObject({ lapsed_at: null });
+    s!.clock.advance(1000);
+    expect((await signIn("second", NEWCOMER)).result).toEqual({ x: "approved" });
+    expect(await get("second")).toMatchObject({ tipsAllowed: true, ownerProof: "x" });
+    // Written down with its own reason, not as moved.
+    expect(await holder("first")).toMatchObject({ lapse_reason: "wallets_changed" });
+    expect(await holder("second")).toMatchObject({ x_user_id: NEWCOMER.id, lapsed_at: null });
+    // Now the newcomer holds it: the first account is the one turned away.
+    s!.clock.advance(1000);
+    expect((await signIn("first")).result).toEqual({ x: "taken" });
+
+    // Lapsed by the daily check (the coin's X was gone for a day), then the handle is back.
+    s!.officialXs.set(COIN, { status: "none", reason: "none" });
+    s!.clock.advance(X_RECHECK_MS + 1000);
+    expect(await s!.xCheck.approvals.recheckDue()).toBe(1);
+    expect(await holder("second")).toMatchObject({ lapse_reason: "no_official_x" });
+    s!.officialXs.set(COIN, OFFICIAL);
+    expect((await signIn("second")).result).toEqual({ x: "approved" });
+    expect(await holder("second")).toMatchObject({ x_user_id: OWNER.id, lapsed_at: null });
   });
 });
 

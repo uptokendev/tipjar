@@ -237,7 +237,8 @@ export function createApp(deps: AppDeps) {
     return c.json({ error: "Something went wrong on our side" }, 500);
   });
 
-  app.get("/api/health", (c) => c.json({ ok: true, network: config.network }));
+  // xSignIn: "Prove with X" is set up here (X_CLIENT_ID); the jar editor only mentions it then.
+  app.get("/api/health", (c) => c.json({ ok: true, network: config.network, xSignIn: !!(config.x && deps.xOwner) }));
 
   /** A jar as the site and other services read it. Computed on every read, so a new proof shows by itself. */
   async function publicJar(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[]) {
@@ -666,7 +667,8 @@ export function createApp(deps: AppDeps) {
     const before = c.req.query("before") ?? null;
     if (before !== null && !/^[0-9]{1,18}$/.test(before)) throw new ApiError(400, "before must be a tip id");
     const max = Math.min(Math.max(Number(c.req.query("limit") ?? 20) || 20, 1), 50);
-    // include=removed: for the jar's edit page, so a removed tip can be put back.
+    // include=removed: for the jar's edit page, so a removed tip can be put back. Public, so removed
+    // tips come without their name and message (rowToPublicTip).
     const list$ = c.req.query("include") === "removed" ? tips.manageFeed(row.id, before, max + 1) : tips.feed(row.id, before, max + 1);
     const burnToken = row.burn?.token;
     const [list, total, burned] = await Promise.all([list$, tips.totals(row.id), burnToken ? tips.burnTotals(row.id, burnToken) : null]);

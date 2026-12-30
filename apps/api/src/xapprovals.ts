@@ -5,7 +5,8 @@
  * - the jar still names the same coin, and its receiving wallets are the ones it had when it was
  *   approved (and have not changed since, even if changed back: wallets_changed_at);
  * - the coin's official handle has not changed (read again once a day, no X call needed);
- * - no other jar was approved for the coin since (one jar per coin);
+ * - no other jar was approved for the coin since (one jar per coin; only the same X account can
+ *   move it while it is live, see saveApproval);
  * - X sign-in is set up on this instance (no X_CLIENT_ID: approvals count for nothing).
  *
  * A lapse is for good: the X owner can approve again. A daily read that fails keeps the approval
@@ -70,10 +71,29 @@ export async function approvalFor(q: Queryable, jarId: string): Promise<XApprova
 }
 
 /**
- * Stores an approval in the caller's transaction (with the jar row locked). Any other jar's live
- * approval for the coin lapses ("moved"): a coin has one X-approved jar.
+ * Stores an approval in the caller's transaction (with the jar row locked). A coin has one
+ * X-approved jar:
+ *
+ * - a live approval by another X account (another x_user_id, even under the same handle: X
+ *   hands a released name to someone new) stays, and nothing is stored: "taken". Only once it has
+ *   lapsed, for any reason, may another account approve;
+ * - the same X account may approve another jar: its earlier approval lapses ("moved").
+ *
+ * An approval that the stored row still shows as current but that no longer holds (approvalState)
+ * is written as lapsed here first, with its reason.
  */
-export async function saveApproval(q: Queryable, a: XApprovalInput, now: Date): Promise<void> {
+export async function saveApproval(q: Queryable, a: XApprovalInput, now: Date): Promise<"saved" | "taken"> {
+  // Locked: two sign-ins for the same coin wait for each other here (the unique index backs this up).
+  const { rows: current } = await q.query<XApprovalRow>("select * from x_approvals where chain = $1 and token = $2 and lapsed_at is null for update", [a.chain, a.token]);
+  for (const held of current) {
+    const jar = await getJarById(q, held.jar_id);
+    const state = jar ? approvalState(held, jar) : ({ live: false, reason: "coin_changed" } as const);
+    if (!state.live) {
+      await q.query("update x_approvals set lapsed_at = $3, lapse_reason = $4 where jar_id = $1 and approved_at = $2 and lapsed_at is null", [held.jar_id, held.approved_at, now, state.reason]);
+      continue;
+    }
+    if (held.x_user_id !== a.xUserId) return "taken";
+  }
   await q.query("update x_approvals set lapsed_at = $4, lapse_reason = 'moved' where chain = $1 and token = $2 and jar_id <> $3 and lapsed_at is null", [a.chain, a.token, a.jarId, now]);
   await q.query(
     `insert into x_approvals (jar_id, chain, token, x_user_id, x_username, source, official_handle, wallets, approved_at, checked_at, next_check_at, lapsed_at, lapse_reason)
@@ -84,6 +104,7 @@ export async function saveApproval(q: Queryable, a: XApprovalInput, now: Date): 
        next_check_at = excluded.next_check_at, lapsed_at = null, lapse_reason = null`,
     [a.jarId, a.chain, a.token, a.xUserId, a.xUsername, a.source, a.officialHandle, a.wallets, now, new Date(now.getTime() + X_RECHECK_MS)],
   );
+  return "saved";
 }
 
 export interface XApprovals {

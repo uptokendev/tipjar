@@ -27,7 +27,7 @@ import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAccount, useConnect, useDisconnect, useSignMessage } from "wagmi";
 import { useQuery } from "@tanstack/react-query";
-import { checkSlug, createChallenge, createJar, getTokenInfo, LOGO_MAX_BYTES, updateJar, uploadLogo, type Proof, type PublicJar } from "../api";
+import { checkSlug, createChallenge, createJar, getHealth, getTokenInfo, LOGO_MAX_BYTES, updateJar, uploadLogo, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
 import { Beer } from "./Beer";
@@ -80,6 +80,8 @@ export function JarEditor(props: Props) {
   const [error, setError] = useState<string | null>(null);
   const [slugStatus, setSlugStatus] = useState<{ available: boolean; reason?: string } | null>(null);
   const [created, setCreated] = useState<PublicJar | null>(null);
+  // Only mention X sign-in when this instance has it set up (the API's /api/health says so).
+  const xSignIn = useQuery({ queryKey: ["health"], queryFn: getHealth, staleTime: 10 * 60_000, retry: 1 }).data?.xSignIn === true;
 
   // Suggest the slug from the name until the user edits it.
   useEffect(() => {
@@ -480,8 +482,9 @@ export function JarEditor(props: Props) {
         <div className="card">
           <h2>Coin (optional)</h2>
           <p className="muted small">
-            If this jar is for a coin, name it here. Beers then open only once the coin's owner confirms this jar: the coin's X
-            account signs in on the jar page, or the coin's launchpad confirms that a wallet on this jar owns it.
+            {xSignIn
+              ? "If this jar is for a coin, name it here. Beers then open only once the coin's owner confirms this jar: the coin's X account signs in on the jar page, or the coin's launchpad confirms that a wallet on this jar owns it."
+              : "If this jar is for a coin, name it here. Beers then open only once the coin's launchpad confirms that a wallet on this jar owns it."}
           </p>
           <label className="check-row">
             <input type="checkbox" checked={coinOn} onChange={(e) => setCoinOn(e.target.checked)} /> This jar is for a coin
@@ -539,10 +542,12 @@ export function JarEditor(props: Props) {
               <input type="checkbox" checked={tipsOff} onChange={(e) => setTipsOff(e.target.checked)} /> Only Buy & burn: switch plain beers off
             </label>
             <div className="hint">
-              Plain beers stay closed until the coin's owner confirms this jar: the coin's X account signs in on the jar page, or the
-              coin's launchpad confirms that a wallet on this jar owns this token. Until then people can only buy and burn it. They see
-              "This project has not proven it owns this token" unless one of those confirms it or your tipjar.json lists it. The Verify
-              card gives the file with the token in it.
+              {xSignIn
+                ? "Plain beers stay closed until the coin's owner confirms this jar: the coin's X account signs in on the jar page, or the coin's launchpad confirms that a wallet on this jar owns this token."
+                : "Plain beers stay closed until the coin's launchpad confirms that a wallet on this jar owns this token."}{" "}
+              Until then people can only buy and burn it. They see "This project has not proven it owns this token" unless{" "}
+              {xSignIn ? "one of those confirms it" : "the launchpad confirms it"} or your tipjar.json lists it. The Verify card gives the
+              file with the token in it.
             </div>
           </>
         )}

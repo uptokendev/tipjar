@@ -15,8 +15,9 @@
  * DexScreener answer is not used then, it might differ from the metadata the coin really has).
  *
  * Fetches: https only, public addresses only (safefetch.ts), 5 s and 64 KB for a metadata file,
- * 5 s and 512 KB for DexScreener. ipfs:// and ar:// links go through public gateways. Answers are
- * kept 5 minutes (a failure 30 s); `fresh` reads again, as an approval does.
+ * 5 s and 512 KB for DexScreener. ipfs:// and ar:// links go through public gateways; a metadata
+ * file on IPFS that one gateway does not serve is tried on the next (IPFS_GATEWAYS, at most 3 reads
+ * in 12 s). Answers are kept 5 minutes (a failure 30 s); `fresh` reads again, as an approval does.
  */
 
 import { PublicKey } from "@solana/web3.js";
@@ -53,8 +54,94 @@ export const DEXSCREENER_CHAIN: Record<ChainKey, string> = {
 export const METAPLEX_PROGRAM = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s";
 export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PZnbjEcdtQSp7fW";
 const TOKEN_METADATA_EXTENSION = 19;
-const IPFS_GATEWAY = "https://ipfs.io/ipfs/";
 const ARWEAVE_GATEWAY = "https://arweave.net/";
+
+/**
+ * Public IPFS gateways for a metadata file on IPFS, tried in this order after the link the token
+ * names (or first, for an ipfs:// link). Each answered a real pump.fun metadata file on 2026-12-30;
+ * ipfs.io (the gateway pump.fun links to) answered 429 then, so it comes last.
+ */
+export const IPFS_GATEWAYS = ["ipfs.filebase.io", "4everland.io", "gateway.pinata.cloud", "ipfs.io"] as const;
+/** At most this many reads of one metadata file on IPFS, together within METADATA_BUDGET_MS. */
+export const IPFS_MAX_ATTEMPTS = 3;
+export const METADATA_BUDGET_MS = 12_000;
+/** An attempt with less time left than this is not started. */
+const MIN_ATTEMPT_MS = 1_000;
+
+// CIDv0: base58btc sha2-256 multihash. CIDv1: lowercase base32 ("b"), whose first byte (version 1) reads "a".
+const CID_V0 = /^Qm[1-9A-HJ-NP-Za-km-z]{44}$/;
+const CID_V1 = /^ba[a-z2-7]{56,110}$/;
+const PATH_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+
+export interface IpfsFile {
+  cid: string;
+  /** "" or "/a/b": plain segments only. */
+  path: string;
+}
+
+const isCid = (s: string) => CID_V0.test(s) || CID_V1.test(s);
+
+/** "/a/b" from segments after the CID, or null when one is not a plain name. A trailing slash is dropped. */
+function ipfsSubPath(segments: string[]): string | null {
+  if (segments.length && segments[segments.length - 1] === "") segments = segments.slice(0, -1);
+  if (segments.length > 10 || !segments.every((seg) => PATH_SEGMENT.test(seg))) return null;
+  return segments.map((seg) => `/${seg}`).join("");
+}
+
+/**
+ * The IPFS file a metadata link points at: ipfs://<cid>[/path] (also ipfs://ipfs/<cid>),
+ * https://<host>/ipfs/<cid>[/path], or https://<cidv1>.ipfs.<host>[/path]. Null for anything
+ * else, or when the CID or a path segment is not strictly valid.
+ */
+export function ipfsFile(uri: string): IpfsFile | null {
+  const value = uri.trim();
+  if (value.length > 500) return null;
+  if (value.startsWith("ipfs://")) {
+    const parts = value.slice(7).replace(/^ipfs\//, "").split("/");
+    const cid = parts[0]!;
+    const path = ipfsSubPath(parts.slice(1));
+    return isCid(cid) && path !== null ? { cid, path } : null;
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.port !== "" || url.username || url.password) return null;
+  const sub = /^(ba[a-z2-7]+)\.ipfs\.[a-z0-9.-]+$/.exec(url.hostname);
+  const segments = url.pathname.split("/").slice(1);
+  if (sub) {
+    const path = ipfsSubPath(segments[0] === "" ? [] : segments);
+    return CID_V1.test(sub[1]!) && path !== null ? { cid: sub[1]!, path } : null;
+  }
+  if (segments[0] !== "ipfs" || segments.length < 2) return null;
+  const path = ipfsSubPath(segments.slice(2));
+  return isCid(segments[1]!) && path !== null ? { cid: segments[1]!, path } : null;
+}
+
+const gatewayUrl = (gateway: string, f: IpfsFile) => `https://${gateway}/ipfs/${f.cid}${f.path}`;
+
+/**
+ * Where to read a metadata `uri` from, in order: the link itself (https; ipfs:// through the first
+ * gateway; ar:// through arweave.net), then for a file on IPFS the same CID and path on the other
+ * gateways, IPFS_MAX_ATTEMPTS in all. Empty when the link may not be read.
+ */
+export function metadataUrls(uri: string): string[] {
+  const first = metadataUrl(uri);
+  if (!first) return [];
+  const f = ipfsFile(uri);
+  if (!f) return [first];
+  const host = new URL(first).hostname;
+  const rest = IPFS_GATEWAYS.filter((g) => g !== host).map((g) => gatewayUrl(g, f));
+  return [first, ...rest].slice(0, IPFS_MAX_ATTEMPTS);
+}
+
+/** A gateway may hand a CID on to its own <cid>.ipfs. subdomain (4everland.io, dweb.link do). */
+export function gatewayRedirect(site: string, host: string): boolean {
+  if (!(IPFS_GATEWAYS as readonly string[]).includes(site) || !host.endsWith(`.ipfs.${site}`)) return false;
+  return CID_V1.test(host.slice(0, -`.ipfs.${site}`.length));
+}
 
 export interface SolanaAccount {
   owner: string;
@@ -64,7 +151,7 @@ export interface SolanaAccount {
 /** The accounts at these addresses (null where there is none). Throws when the RPC cannot be asked. */
 export type SolanaAccountReader = (addresses: string[]) => Promise<(SolanaAccount | null)[]>;
 
-export type JsonFetcher = (url: string, opts: { maxBytes: number }) => Promise<FetchedFile>;
+export type JsonFetcher = (url: string, opts: { maxBytes: number; timeoutMs?: number }) => Promise<FetchedFile>;
 
 export interface OfficialXService {
   lookup(chain: ChainKey, token: string, opts?: { fresh?: boolean }): Promise<OfficialX>;
@@ -95,13 +182,16 @@ export function rpcSolanaAccounts(network: Network, overrides: Partial<Record<Ch
   };
 }
 
-/** The default fetcher: safefetch with its SSRF guards. Arweave may hand a file on to its own subdomains. */
-export const safeJsonFetcher: JsonFetcher = (url, { maxBytes }) => {
+/**
+ * The default fetcher: safefetch with its SSRF guards. Arweave may hand a file on to its own
+ * subdomains, an IPFS gateway to the CID's subdomain on itself.
+ */
+export const safeJsonFetcher: JsonFetcher = (url, { maxBytes, timeoutMs }) => {
   const opts: SafeFetchOptions = {
     maxBytes,
-    timeoutMs: LOOKUP_TIMEOUT_MS,
+    timeoutMs: timeoutMs ?? LOOKUP_TIMEOUT_MS,
     accept: "application/json",
-    redirectAllowed: (site, host) => host.replace(/^www\./, "") === site || (site === "arweave.net" && host.endsWith(".arweave.net")),
+    redirectAllowed: (site, host) => host.replace(/^www\./, "") === site || (site === "arweave.net" && host.endsWith(".arweave.net")) || gatewayRedirect(site, host),
   };
   return safeFetch(url, opts);
 };
@@ -147,12 +237,12 @@ export function token2022Uri(acc: SolanaAccount | null, mint: string): string | 
   return null;
 }
 
-/** Where to read a metadata `uri` from: https as it is, ipfs:// and ar:// through a gateway. Else null. */
+/** Where to read a metadata `uri` from first: https as it is, ipfs:// and ar:// through a gateway. Else null. */
 export function metadataUrl(uri: string): string | null {
   const value = uri.trim();
   if (value.startsWith("ipfs://")) {
-    const path = value.slice(7).replace(/^ipfs\//, "");
-    return /^[A-Za-z0-9]{20,}(\/[A-Za-z0-9._\-/]*)?$/.test(path) ? `${IPFS_GATEWAY}${path}` : null;
+    const f = ipfsFile(value);
+    return f ? gatewayUrl(IPFS_GATEWAYS[0], f) : null;
   }
   if (value.startsWith("ar://")) {
     const id = value.slice(5);
@@ -202,15 +292,40 @@ export function createOfficialX(deps: { network: Network; solanaAccounts: Solana
   const now = deps.now ?? Date.now;
   const cache = new Map<string, { until: number; answer: Promise<OfficialX> }>();
 
-  const get = async (url: string, maxBytes: number, what: string): Promise<unknown> => {
+  const get = async (url: string, maxBytes: number, what: string, timeoutMs?: number): Promise<unknown> => {
     let file: FetchedFile;
     try {
-      file = await fetchJson(url, { maxBytes });
+      file = await fetchJson(url, timeoutMs === undefined ? { maxBytes } : { maxBytes, timeoutMs });
     } catch (e) {
       throw new LookupFailed(`${what}: ${e instanceof FetchFailure ? e.message : "could not be read"}`);
     }
     return parseJson(file, what);
   };
+
+  /**
+   * The token's metadata file. On IPFS a failed read (no answer, timeout, any status but 200, not
+   * a JSON object) tries the same CID on the next gateway: the CID fixes the content, so one
+   * gateway's failure says nothing about the file. Throws LookupFailed when no read worked.
+   */
+  async function readMetadataFile(uri: string): Promise<Record<string, unknown>> {
+    const urls = metadataUrls(uri);
+    if (!urls.length) throw new LookupFailed("the metadata link is not https"); // a file we may not read could name another X
+    const deadline = now() + METADATA_BUDGET_MS;
+    const failures: string[] = [];
+    for (const [i, url] of urls.entries()) {
+      const left = deadline - now();
+      if (i > 0 && left < MIN_ATTEMPT_MS) break;
+      try {
+        const json = await get(url, METADATA_MAX_BYTES, `the metadata file (${new URL(url).hostname})`, Math.min(LOOKUP_TIMEOUT_MS, left));
+        if (!json || typeof json !== "object" || Array.isArray(json)) throw new LookupFailed(`the metadata file (${new URL(url).hostname}) is not a JSON object`);
+        return json as Record<string, unknown>;
+      } catch (e) {
+        if (!(e instanceof LookupFailed)) throw e;
+        failures.push(e.message);
+      }
+    }
+    throw new LookupFailed(failures.join("; "));
+  }
 
   /** The X the token's own metadata names. Throws LookupFailed when it cannot be read. */
   async function fromMetadata(mint: string): Promise<SourceAnswer> {
@@ -231,11 +346,7 @@ export function createOfficialX(deps: { network: Network; solanaAccounts: Solana
       throw new LookupFailed(`token metadata: ${(e as Error).message}`);
     }
     if (!uri) return { handle: null, reason: "none" }; // the token has no metadata file
-    const url = metadataUrl(uri);
-    if (!url) throw new LookupFailed("the metadata link is not https"); // a file we may not read could name another X
-    const json = await get(url, METADATA_MAX_BYTES, "the metadata file");
-    if (!json || typeof json !== "object" || Array.isArray(json)) throw new LookupFailed("the metadata file is not a JSON object");
-    const m = json as Record<string, unknown>;
+    const m = await readMetadataFile(uri);
     const ext = m.extensions && typeof m.extensions === "object" && !Array.isArray(m.extensions) ? (m.extensions as Record<string, unknown>) : {};
     return judge([m.twitter, m.x, ext.twitter, ext.x]);
   }

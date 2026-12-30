@@ -108,13 +108,13 @@ export function MyJars() {
                     {evmAddress ? "Check another Solana account" : "Check another account"}
                   </button>
                 )}
+                <a className="button amber" href="/new">
+                  Make your own jar
+                </a>
               </div>
               {solAddress && <p className="muted small">{solana.name ?? "Your Solana wallet"} connects the account that is selected in it. Switch it there first, then check again.</p>}
               {evm.error && <div className="hint error">{evm.error}</div>}
               {solana.error && <div className="hint error">{solana.error}</div>}
-              <a className="button amber" href="/new">
-                Make your own jar
-              </a>
             </>
           )}
           <p className="muted small">Changes still need a signature from one of the jar's wallets.</p>

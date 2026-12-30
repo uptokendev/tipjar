@@ -183,7 +183,7 @@ function XConfirm({ jar, status, handle, symbol, onClose }: { jar: Jar; status: 
           If you are @{handle}, these wallets will receive beers for this coin. Sign in only if they are yours or your project's.
         </p>
         <p className="muted small">
-          X asks you to sign in and lets this site read your username. Nothing is posted and nothing else is kept. Finish in this browser. If @{handle} approved
+          X asks you to sign in and lets this site read your account. We keep your X username and X account number for this approval. Nothing is posted. Finish in this browser. If @{handle} approved
           another jar for this coin before, that jar stops taking beers. Changing this jar's wallets or coin later ends the approval.
         </p>
         <form method="post" action={xStartUrl()} className="x-confirm-actions">

@@ -204,7 +204,7 @@ so the jar only offers Buy & burn.
   or one that cannot be bought is refused.
 - A jar can name any token with a route. **A jar that names a coin takes beers only when the
   coin's launchpad confirms that one of the jar's wallets owns it**, through the owner registry
-  below. A jar names a coin with its `coin` field or with a Buy & burn token (`coin` can also
+  below, **or the coin's official X account approves the jar** (Prove with X, below). A jar names a coin with its `coin` field or with a Buy & burn token (`coin` can also
   be set without Buy & burn; with both, they are the same token). Until confirmed, nothing can
   be paid to the jar's wallets through the site and a plain tip is not recorded: a Buy & burn
   jar offers only that, a jar with just a `coin` offers nothing yet. Beers open by themselves
@@ -267,14 +267,69 @@ registry is asked again. Only a good answer without the jar's wallet rejects it.
 claimed on a jar that does not take beers yet is refused and not stored; it can be sent again
 once the owner is confirmed.
 
+### Prove with X (optional)
+
+Most coins are launched from a wallet the project does not keep (pump.fun and other
+launchpads), so a wallet cannot prove whose coin it is. The coin's own X account can. With
+`X_CLIENT_ID` and `X_CLIENT_SECRET` set, a coin jar whose beers are closed shows which X account
+can open them and a **Prove with X** button. Anyone can start it; only that account can finish.
+
+- **The coin's official X account** comes from public data. Solana: the token's own metadata
+  first (the mint's Token-2022 metadata extension, else its Metaplex metadata account; in the
+  `uri` file the fields `twitter`, `x`, `extensions.twitter`, `extensions.x`). Then, and on every
+  EVM chain only, the token's DexScreener profile (`api.dexscreener.com/tokens/v1/<chain>/<token>`,
+  socials of type `twitter`, chain ids `solana`, `ethereum`, `base`, `arbitrum`, `bsc`,
+  `robinhood`). The metadata wins when it names an account. DexScreener is not asked on testnet.
+- **Only a profile link counts**: `x.com/<name>` or `twitter.com/<name>` (with `www.` or
+  `mobile.`, any query string). An X Community, a single post, an intent or search link, a bare
+  `@name` or two different accounts in one source name no account: beers stay closed and the jar
+  page says why.
+- **Reading safely**: metadata files over https only (`ipfs://` and `ar://` through the
+  ipfs.io and arweave.net gateways), public addresses only, at most 64 KB and 5 seconds, no
+  redirects to another site. A metadata read that fails is a failure: the DexScreener answer
+  is not used in its place, and nothing opens. Answers are kept 5 minutes (failures 30 seconds);
+  an approval always reads fresh.
+- **The sign-in**: a confirm screen shows the coin, the X account and the jar's receiving
+  wallets ("If you are @name, these wallets will receive beers for this coin"). Then X's own
+  sign-in (OAuth 2.0 with PKCE, scopes `users.read tweet.read`). The server asks X once who
+  signed in (`GET /2/users/me`) and revokes the token; the token is never stored. The sign-in is
+  bound to the jar as the confirm screen showed it, must finish in the same browser within 10
+  minutes, and works once.
+- **One jar per coin**: approving another jar moves the approval there, and the first jar
+  closes (unless the owner registry names its wallet).
+- **An approval ends** when the jar's wallets or coin change, or when the coin's official X
+  account changes or is removed (read again once a day; this needs no X call). A daily read that
+  fails keeps the approval and is tried hourly, for up to 3 days. The X account can approve
+  again at any time.
+- Not set: no button, the routes answer 404, and stored approvals open nothing.
+
+**Your own X app.** Every instance uses its own app. At https://developer.x.com create a project
+and an app, then under User authentication settings:
+
+| Setting | Value |
+|---|---|
+| App permissions | Read |
+| Type of app | Web App, Automated App or Bot (a confidential client) |
+| Callback URI / Redirect URL | `<PUBLIC_URL>/api/x/callback`, e.g. `https://buymeabeer.xyz/api/x/callback` |
+| Website URL | `<PUBLIC_URL>` |
+
+Copy the OAuth 2.0 **Client ID** to `X_CLIENT_ID` and the **Client Secret** to `X_CLIENT_SECRET`
+(not the API key and secret of OAuth 1.0a). `PUBLIC_URL` must be the https address people use,
+because the sign-in cookie is `Secure` and X only returns to the registered address. X API access
+is pay per use with prepaid credits: each completed sign-in costs one user lookup. The server
+allows at most 300 sign-ins an hour and 10 per visitor per 10 minutes.
+
 ### For other services
 
-- `GET /api/jars/<name>` includes `burnProven`, `burnProof` (`"file"`, `"registry"` or `null`)
-  and `tipsAllowed`.
+- `GET /api/jars/<name>` includes `burnProven`, `burnProof` (`"file"`, `"registry"`, `"x"` or
+  `null`), `tipsAllowed`, `ownerProof` (how a coin jar's beers were opened: `"registry"`, `"x"`
+  or `null`) and `ownerX` (the coin's X handle when `ownerProof` is `"x"`).
+- `GET /api/jars/<name>/x` (with Prove with X set up): the coin's official X account and this
+  jar's approval, live or why it ended.
 - `GET /api/jars?token=<chain>:<address>` returns `{"jars": [...]}`: the jars whose coin (`coin`
-  or Buy & burn token) is that token, the confirmed owner's first and then newest first, at most 20, each shaped like `GET /api/jars/<name>`. Any
+  or Buy & burn token) is that token, the registry's confirmed owner first, then the jar the coin's X account approved, then newest first, at most 20, each shaped like `GET /api/jars/<name>`. Any
   wallet owner can make a jar that names any coin, so check `tipsAllowed` (or, for a jar with
-  plain tips switched off, `burnProof: "registry"`).
+  plain tips switched off, `burnProof: "registry"` or `"x"`).
 
 To call the API from another site's pages, add that origin to `WEB_ORIGINS`.
 

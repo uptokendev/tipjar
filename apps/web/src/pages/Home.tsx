@@ -1,6 +1,7 @@
 import { networkInfo, type ChainKey } from "@tipjar/core";
 import { useState } from "react";
 import { Beer } from "../components/Beer";
+import { useHostJar } from "../components/HostBeer";
 import { NETWORK } from "../config";
 import { PREVIEW_ENABLED } from "../jars";
 
@@ -10,6 +11,7 @@ export function Home() {
   const [evm, setEvm] = useState("");
   const [sol, setSol] = useState("");
   const [name, setName] = useState("");
+  const host = useHostJar();
 
   const previewHref = () => {
     const p = new URLSearchParams();
@@ -73,6 +75,12 @@ export function Home() {
             Open preview jar
           </a>
         </div>
+      )}
+
+      {host && (
+        <p className="muted small center">
+          Free and open source. A beer for <a href={`/${host.slug}`}>{host.name}</a> helps keep it running.
+        </p>
       )}
     </div>
   );

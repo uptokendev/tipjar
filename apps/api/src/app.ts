@@ -4,6 +4,7 @@
  *   GET  /api/health
  *   GET  /api/jars/:slug              public jar
  *   GET  /api/jars?token=<chain>:<address>     jars for this coin (their coin or Buy & burn token)
+ *   GET  /api/jars?wallet=<address>            jars with this receiving wallet (My jars)
  *   GET  /api/slugs/:slug             is this name free?
  *   POST /api/logos                   upload a jar logo: the image file is the request body
  *   GET  /logos/:hash.png             an uploaded logo
@@ -88,6 +89,7 @@ import {
   rowToJar,
   rowToPublicJar,
   jarsByCoin,
+  jarsByWallet,
   releaseLogo,
   saveLogo,
   updateJar,
@@ -268,7 +270,27 @@ export function createApp(deps: AppDeps) {
     };
   }
 
+  /** Several jars at once: the verification rows and X approvals of all of them, one query each. */
+  async function publicJars(rows: JarRow[], answer?: OwnerAnswer) {
+    const [checks, xLive] = await Promise.all([verifications.rowsForJars(rows.map((r) => r.id)), deps.xApprovals?.liveForJars(rows)]);
+    return Promise.all(rows.map((r) => publicJar(r, answer, checks.get(String(r.id)), xLive ? (xLive.get(String(r.id)) ?? null) : undefined)));
+  }
+
+  // No signature: which wallets a jar pays is public already (on its page).
+  async function walletJars(c: Context, wallet: string) {
+    limit(c, "wallet", 60, 60_000);
+    const value = wallet.trim();
+    const kind: ProofKind = value.startsWith("0x") ? "evm" : "solana";
+    // A bad address throws, which answers 400.
+    const address = kind === "evm" ? normalizeEvmAddress(value) : parseSolanaAddress(value).toBase58();
+    const jars = await publicJars(await jarsByWallet(db, kind, address));
+    c.header("cache-control", "public, max-age=0, s-maxage=30");
+    return c.json({ jars });
+  }
+
   app.get("/api/jars", async (c) => {
+    const wallet = c.req.query("wallet");
+    if (wallet !== undefined && c.req.query("token") === undefined) return walletJars(c, wallet);
     limit(c, "read", 600, 60_000);
     const value = c.req.query("token") ?? "";
     const at = value.indexOf(":");
@@ -283,10 +305,9 @@ export function createApp(deps: AppDeps) {
       const xJar = (await deps.xApprovals?.liveJarForCoin(coin.chain, coin.token)) ?? null;
       if (answer.owners.length || xJar) rows = await jarsByCoin(db, coin.chain, coin.token, answer.owners.map((o) => o.address), 20, xJar);
     }
-    // The verification rows and X approvals of all listed jars, one query each.
-    const [checks, xLive] = await Promise.all([verifications.rowsForJars(rows.map((r) => r.id)), deps.xApprovals?.liveForJars(rows)]);
+    const jars = await publicJars(rows, answer);
     c.header("cache-control", "public, max-age=0, s-maxage=30");
-    return c.json({ jars: await Promise.all(rows.map((r) => publicJar(r, answer, checks.get(String(r.id)), xLive ? (xLive.get(String(r.id)) ?? null) : undefined))) });
+    return c.json({ jars });
   });
 
   app.get("/api/jars/:slug", async (c) => {

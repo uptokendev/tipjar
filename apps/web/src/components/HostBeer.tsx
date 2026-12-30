@@ -15,7 +15,7 @@ export function HostBeer({ current }: { current: string }) {
   if (!host || host.slug === current) return null;
   return (
     <div className="host-beer">
-      <p>{host.name} runs this site for free. No fees, no cut of your beer.</p>
+      <p>This site is free and open source. A beer for {host.name} helps keep it running.</p>
       <a className="button secondary" href={`/${host.slug}`} target="_blank" rel="noreferrer">
         Buy {host.name} a beer too
       </a>

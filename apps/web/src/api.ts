@@ -129,6 +129,9 @@ export async function getJar(slug: string): Promise<PublicJar | null> {
   }
 }
 
+/** Jars with this receiving wallet, newest first (at most 50). */
+export const getWalletJars = (address: string) => request<{ jars: PublicJar[] }>("GET", `/api/jars?wallet=${encodeURIComponent(address)}`);
+
 export const checkSlug = (slug: string) =>
   request<{ available: boolean; reason?: string }>("GET", `/api/slugs/${encodeURIComponent(slug)}`);
 

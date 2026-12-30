@@ -73,18 +73,19 @@ export async function getJarById(q: Queryable, id: string): Promise<JarRow | nul
 
 /**
  * Jars whose coin (`coin`, else the Buy & burn token) is this one: first those holding one of
- * `owners` as their wallet on the coin's chain, then the rest, each newest first. `token` as
- * parseJarCoin returns it. So newer jars naming the coin cannot push its owner's jar off the list.
+ * `owners` as their wallet on the coin's chain, then the jar `xJarId` (approved by the coin's X
+ * account), then the rest, each newest first. `token` as parseJarCoin returns it. So newer jars
+ * naming the coin cannot push its owner's jar off the list.
  */
-export async function jarsByCoin(q: Queryable, chain: ChainKey, token: string, owners: string[] = [], limit = 20): Promise<JarRow[]> {
+export async function jarsByCoin(q: Queryable, chain: ChainKey, token: string, owners: string[] = [], limit = 20, xJarId: string | null = null): Promise<JarRow[]> {
   const evm = CHAINS[chain].kind === "evm";
   const owned = evm
     ? "(evm_address is not null and $1 = any(evm_chains) and lower(evm_address) = any($3::text[]))"
     : "(solana_address is not null and solana_address = any($3::text[]))";
   const { rows } = await q.query<JarRow>(
     `select * from jars where coalesce(coin, burn) ->> 'chain' = $1 and coalesce(coin, burn) ->> 'token' = $2
-     order by ${owned} desc, created_at desc, id desc limit $4`,
-    [chain, token, evm ? owners.map((a) => a.toLowerCase()) : owners, limit],
+     order by ${owned} desc, (id = $5::bigint) is true desc, created_at desc, id desc limit $4`,
+    [chain, token, evm ? owners.map((a) => a.toLowerCase()) : owners, limit, xJarId],
   );
   return rows;
 }

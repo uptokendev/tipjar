@@ -1,4 +1,5 @@
 import { DEFAULT_PRICE_RPC, type ChainKey, type Network } from "@tipjar/core";
+import { X_CALLBACK_PATH, type XAppConfig } from "./xauth.js";
 
 export interface Config {
   network: Network;
@@ -15,6 +16,21 @@ export interface Config {
   priceRpc: string;
   /** Asked who owns a Buy & burn token (see owners.ts). Unset: only tipjar.json proves a token. */
   ownerRegistryUrl?: string;
+  /** Sign in with X, for the coin owner check (xowner.ts). Unset (no X_CLIENT_ID): the X check is off. */
+  x?: XAppConfig;
+}
+
+function xApp(env: NodeJS.ProcessEnv, publicUrl: string): XAppConfig | undefined {
+  const clientId = env.X_CLIENT_ID?.trim();
+  if (!clientId) return undefined;
+  const clientSecret = env.X_CLIENT_SECRET?.trim();
+  if (!clientSecret) throw new Error("X_CLIENT_ID is set but X_CLIENT_SECRET is not. Both come from the X app's OAuth 2.0 keys.");
+  const url = new URL(publicUrl);
+  // The sign-in cookie is Secure: browsers keep it only over https (or on this computer).
+  if (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+    throw new Error("Sign in with X needs PUBLIC_URL on https://");
+  }
+  return { clientId, clientSecret, redirectUri: `${url.origin}${X_CALLBACK_PATH}` };
 }
 
 function ownerRegistryUrl(value: string | undefined, network: Network): string | undefined {
@@ -51,11 +67,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (missing.length) throw new Error(`On mainnet set RPC providers you trust: ${missing.join(", ")}`);
   }
   const registry = ownerRegistryUrl(env.OWNER_REGISTRY_URL, network);
+  const publicUrl = env.PUBLIC_URL ? new URL(env.PUBLIC_URL).origin : webOrigins[0]!;
+  const x = xApp(env, publicUrl);
   return {
     network,
     ...(registry ? { ownerRegistryUrl: registry } : {}),
+    ...(x ? { x } : {}),
     webOrigins,
-    publicUrl: env.PUBLIC_URL ? new URL(env.PUBLIC_URL).origin : webOrigins[0]!,
+    publicUrl,
     rpcProxyPerMinute: Math.max(60, Number(env.RPC_PROXY_PER_MINUTE) || 3000),
     port: Number(env.PORT ?? 8787),
     trustProxy: env.TRUST_PROXY === "1",

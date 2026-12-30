@@ -17,6 +17,9 @@ import type { LogoFetcher } from "../src/logo.js";
 import type { OwnerRegistry } from "../src/owners.js";
 import type { FetchedFile } from "../src/safefetch.js";
 import { createVerificationService, type FileFetcher } from "../src/verifications.js";
+import type { OfficialX, OfficialXService } from "../src/officialx.js";
+import type { XClient, XUser } from "../src/xauth.js";
+import { createXCheck } from "../src/xowner.js";
 
 export const ORIGIN = "http://localhost:5173";
 
@@ -38,7 +41,11 @@ export function solanaSigner(): Signer {
   };
 }
 
-export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher; fetchLogo?: LogoFetcher; ownerRegistry?: OwnerRegistry } = {}) {
+export const X_APP = { clientId: "test-client", clientSecret: "test-secret", redirectUri: "https://buymeabeer.xyz/api/x/callback" };
+
+export async function setup(
+  opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher; fetchLogo?: LogoFetcher; ownerRegistry?: OwnerRegistry; officialX?: OfficialXService; xClient?: XClient } = {},
+) {
   // TEST_DATABASE_URL runs the same tests on a real Postgres with the production driver.
   // The schema is wiped first, so point it only at a throwaway database.
   let db: Db;
@@ -66,8 +73,34 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
   // Fake web: tests put what a URL serves here (a string is a 200, a function can throw or give any status).
   const web = new Map<string, string | (() => FetchedFile | Promise<FetchedFile>)>();
   const fetched: string[] = [];
+  // Fake official X per coin (`${chain}:${token}`) and fake X sign-ins (code -> who signed in).
+  const officialXs = new Map<string, OfficialX>();
+  const officialAsked: { key: string; fresh: boolean }[] = [];
+  const xUsers = new Map<string, XUser | Error>();
+  const xCalls: string[] = [];
+  const xCheck = createXCheck({
+    db,
+    config,
+    now: clock.now,
+    officialX: opts.officialX ?? {
+      async lookup(chain, token, o) {
+        officialAsked.push({ key: `${chain}:${token}`, fresh: !!o?.fresh });
+        return officialXs.get(`${chain}:${token}`) ?? { status: "none", reason: "none" };
+      },
+    },
+    client: opts.xClient ?? {
+      async whoSignedIn(code, verifier) {
+        xCalls.push(`${code}:${verifier}`);
+        const u = xUsers.get(code);
+        if (!u) throw new Error("unknown code");
+        if (u instanceof Error) throw u;
+        return u;
+      },
+    },
+  });
   const verifications = createVerificationService({
     db,
+    xApprovals: xCheck.approvals,
     ownerRegistry: opts.ownerRegistry,
     now: clock.now,
     fetchFile:
@@ -126,6 +159,8 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
   });
   const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now: clock.now, fetchLogo: opts.fetchLogo });
   const app = createApp({
+    xOwner: xCheck.owner,
+    xApprovals: xCheck.approvals,
     share,
     rpcProxy,
     tips,
@@ -155,12 +190,12 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
 
   /** Gets a challenge for the signer, naming the jar's intended wallets, and signs it. */
   async function prove(signer: Signer, action: "create" | "edit" | "hide" | "show" | "remove", jar: { slug: string; wallets?: unknown; tipId?: string; [k: string]: unknown }) {
-    const ch = await call("POST", "/api/challenges", { kind: signer.kind, address: signer.address, action, slug: jar.slug, wallets: jar.wallets, burn: jar.burn, tipId: jar.tipId });
+    const ch = await call("POST", "/api/challenges", { kind: signer.kind, address: signer.address, action, slug: jar.slug, wallets: jar.wallets, burn: jar.burn, coin: jar.coin, tipId: jar.tipId });
     if (ch.status !== 200) throw new Error(`challenge failed: ${ch.status} ${JSON.stringify(ch.body)}`);
     return { nonce: ch.body.nonce as string, signature: await signer.sign(ch.body.message), message: ch.body.message as string };
   }
 
-  return { db, app, share, call, prove, clock, onChainCalls, tips, chainTx, checks, price, verifications, web, fetched, chainBurn, tokenInfo, burnWorth, rpcForwarded, close: async () => {
+  return { db, app, share, call, prove, clock, xCheck, officialXs, officialAsked, xUsers, xCalls, config, onChainCalls, tips, chainTx, checks, price, verifications, web, fetched, chainBurn, tokenInfo, burnWorth, rpcForwarded, close: async () => {
     await verifications.settled(); // background checks after create/edit
     await db.close();
   } };

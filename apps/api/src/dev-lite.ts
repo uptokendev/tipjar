@@ -19,6 +19,7 @@ import { createShare } from "./share.js";
 import { deleteUnusedLogos } from "./store.js";
 import { serveWeb } from "./web.js";
 import { createOwnerRegistry, dbOwnerStore } from "./owners.js";
+import { createXCheck } from "./xowner.js";
 
 const config = loadConfig();
 const db = openPglite(process.env.PGLITE_DIR || undefined);
@@ -34,7 +35,9 @@ const fetchFile = devFilesPath
     }
   : (url: string) => safeFetch(url);
 const ownerRegistry = config.ownerRegistryUrl ? createOwnerRegistry({ url: config.ownerRegistryUrl, store: dbOwnerStore(db) }) : undefined;
-const verifications = createVerificationService({ db, fetchFile, now: () => new Date(), ownerRegistry });
+// "Prove with X": on when X_CLIENT_ID is set.
+const xCheck = createXCheck({ db, config, now: () => new Date() });
+const verifications = createVerificationService({ db, xApprovals: xCheck.approvals, fetchFile, now: () => new Date(), ownerRegistry });
 const tips = createTipService({
   db,
   tipGate: (jarId) => verifications.tipGate(jarId),
@@ -49,7 +52,7 @@ const tips = createTipService({
   now: () => new Date(),
 });
 const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins });
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
+const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share, xOwner: xCheck.owner, xApprovals: xCheck.approvals });
 // WEB_DIST: serve the built web app too, as the real server does.
 if (process.env.WEB_DIST) await serveWeb(app, process.env.WEB_DIST, share);
 // Claims whose tab was closed before the chain confirmed them.
@@ -71,6 +74,16 @@ const reverify = setInterval(() => {
     .recheckDue()
     .catch((e) => console.error("verification recheck", e))
     .finally(() => (verifying = false));
+}, 60_000);
+// X approvals: the coin's official handle read again once a day.
+let xChecking = false;
+const xRecheck = setInterval(() => {
+  if (xChecking || !config.x) return;
+  xChecking = true;
+  xCheck.approvals
+    .recheckDue()
+    .catch((e) => console.error("x approval recheck", e))
+    .finally(() => (xChecking = false));
 }, 60_000);
 // Uploaded logos no jar uses, after a day.
 const logoCleanup = setInterval(() => {

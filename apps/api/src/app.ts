@@ -24,8 +24,13 @@
  * Money never passes through here. The worst a bug could do is point a jar at the
  * wrong wallet, so every rule below is about who may set a receiving address.
  *
+ *   GET  /api/jars/:slug/x            the X check of a coin jar: the coin's official X, the approval
+ *   POST /api/x/start                 Sign in with X to approve a coin jar (form post from the jar page)
+ *   GET  /api/x/callback              X sends the browser back here
+ *
  * A jar that names a coin (`coin`, or a Buy & burn token) takes plain beers only once the owner
- * registry names one of its wallets as that coin's owner.
+ * registry names one of its wallets as that coin's owner, or the coin's official X account
+ * signed in and approved the jar (xowner.ts).
  */
 
 import { randomBytes } from "node:crypto";
@@ -94,6 +99,9 @@ import { TipBusyError, UNPROVEN_TIP_REASON, type TipGate, type TipService, type 
 import type { TokenInfoService } from "./tokens.js";
 import type { OwnerAnswer } from "./owners.js";
 import type { VerificationRow, VerificationService } from "./verifications.js";
+import type { XApprovals } from "./xapprovals.js";
+import type { XOwner } from "./xowner.js";
+import { clearSignInCookie } from "./xauth.js";
 
 export class ApiError extends Error {
   constructor(public status: 400 | 403 | 404 | 409 | 415 | 429 | 503, message: string) {
@@ -114,6 +122,9 @@ export interface AppDeps {
   rpcProxy?: RpcProxy;
   /** Link previews; pass the same one to serveWeb so pages and pictures agree. */
   share?: ShareService;
+  /** "Prove with X" (config.x set): the sign-in, and the approvals it stores. */
+  xOwner?: XOwner;
+  xApprovals?: XApprovals;
 }
 
 interface ProofInput {
@@ -231,11 +242,20 @@ export function createApp(deps: AppDeps) {
   /** A jar as the site and other services read it. Computed on every read, so a new proof shows by itself. */
   async function publicJar(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[]) {
     rows ??= (await verifications.rowsForJars([row.id])).get(String(row.id))!;
-    const [verified, burnProof, owned] = await Promise.all([verifications.publicFor(row, rows), verifications.burnProof(row, answer, rows), verifications.ownership(row, answer)]);
-    // No networks: the jar switched plain tips off itself. With a coin: only for its owner,
-    // as the registry knows it. A tipjar.json on the jar's own site does not prove that.
-    const tipsAllowed = jarChains(rowToJar(row)).length > 0 && owned === "yes";
-    return { ...rowToPublicJar(row), verified, burnProven: burnProof !== null, burnProof, tipsAllowed };
+    const [verified, burnProof, owner] = await Promise.all([verifications.publicFor(row, rows), verifications.burnProof(row, answer, rows), verifications.ownerProof(row, answer)]);
+    // No networks: the jar switched plain tips off itself. With a coin: only for its owner, as
+    // the registry knows it or as the coin's X account approved. A tipjar.json does not prove that.
+    const jar = rowToJar(row);
+    const tipsAllowed = jarChains(jar).length > 0 && (!jarCoin(jar) || owner !== null);
+    return {
+      ...rowToPublicJar(row),
+      verified,
+      burnProven: burnProof !== null,
+      burnProof,
+      tipsAllowed,
+      ownerProof: owner?.proof ?? null,
+      ownerX: owner?.proof === "x" ? owner.handle : null,
+    };
   }
 
   app.get("/api/jars", async (c) => {
@@ -250,7 +270,8 @@ export function createApp(deps: AppDeps) {
     if (rows.length) {
       // One registry lookup for the request: every row is for the same coin.
       answer = await verifications.owners(coin.chain, coin.token);
-      if (answer.owners.length) rows = await jarsByCoin(db, coin.chain, coin.token, answer.owners.map((o) => o.address));
+      const xJar = (await deps.xApprovals?.liveJarForCoin(coin.chain, coin.token)) ?? null;
+      if (answer.owners.length || xJar) rows = await jarsByCoin(db, coin.chain, coin.token, answer.owners.map((o) => o.address), 20, xJar);
     }
     // The verification rows of all listed jars in one query.
     const checks = await verifications.rowsForJars(rows.map((r) => r.id));
@@ -264,6 +285,58 @@ export function createApp(deps: AppDeps) {
     if (!row) throw new ApiError(404, "There is no jar with that name");
     c.header("cache-control", "public, max-age=0, s-maxage=30"); // browsers always ask again: a change shows at once
     return c.json(await publicJar(row));
+  });
+
+  // "Prove with X" (xowner.ts). Off (404) unless X_CLIENT_ID is set.
+  const xOwner = config.x ? deps.xOwner : undefined;
+  const xOff = () => new ApiError(404, "Sign in with X is not set up on this site");
+
+  app.get("/api/jars/:slug/x", async (c) => {
+    limit(c, "read", 600, 60_000);
+    if (!xOwner) throw xOff();
+    const row = await getJar(db, c.req.param("slug").toLowerCase());
+    if (!row) throw new ApiError(404, "There is no jar with that name");
+    const status = await xOwner.status(row);
+    if (!status) throw new ApiError(404, "This jar names no coin");
+    c.header("cache-control", "no-store");
+    return c.json(status);
+  });
+
+  // A form post from the jar page's confirm screen (a top-level navigation, so the cookie is set
+  // and the browser follows to X). Only this site's pages: someone else's page cannot send a
+  // visitor straight to X with our app, past the screen that names the wallets.
+  app.post("/api/x/start", async (c) => {
+    if (!xOwner) throw xOff();
+    const origin = c.req.header("origin");
+    if (!origin || !config.webOrigins.includes(origin)) throw new ApiError(403, "Unknown site");
+    const form = await c.req.parseBody();
+    const slug = typeof form.slug === "string" ? form.slug.toLowerCase() : "";
+    const version = typeof form.version === "string" && /^[0-9]{1,9}$/.test(form.version) ? Number(form.version) : NaN;
+    if (!limiter.take(`x-start:${clientIp(c)}`, 10, 10 * 60_000)) return c.redirect(xOwner.resultUrl(`${slug}.`, "busy"), 303);
+    const row = SLUG_RE.test(slug) ? await getJar(db, slug) : null;
+    if (!row || !Number.isInteger(version)) throw new ApiError(404, "There is no jar with that name");
+    const next = await xOwner.start(row, version);
+    c.header("cache-control", "no-store");
+    if (next.cookie) c.header("set-cookie", next.cookie);
+    return c.redirect(next.location, 303);
+  });
+
+  app.get("/api/x/callback", async (c) => {
+    if (!xOwner) throw xOff();
+    c.header("cache-control", "no-store");
+    c.header("referrer-policy", "no-referrer"); // the code is in this page's address
+    const q = c.req.query();
+    if (!limiter.take(`x-callback:${clientIp(c)}`, 10, 10 * 60_000)) return c.redirect(xOwner.resultUrl(q.state, "busy"), 303);
+    try {
+      const done = await xOwner.callback({ code: q.code, state: q.state, error: q.error }, c.req.header("cookie"));
+      c.header("set-cookie", done.cookie);
+      return c.redirect(done.location, 303);
+    } catch (e) {
+      // A browser is waiting on this page: send it back to the jar, never a bare error.
+      console.error("x callback", (e as Error).message);
+      c.header("set-cookie", clearSignInCookie());
+      return c.redirect(xOwner.resultUrl(q.state, "failed"), 303);
+    }
   });
 
   app.get("/api/tokens/:chain/:address", async (c) => {

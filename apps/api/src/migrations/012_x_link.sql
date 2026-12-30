@@ -13,6 +13,8 @@ create table x_link_approvals (
   checked_at    timestamptz not null,
   next_check_at timestamptz not null,
   lapsed_at     timestamptz,
-  lapse_reason  text
+  lapse_reason  text,
+  -- Since when X has been saying the account is gone or suspended.
+  gone_since    timestamptz
 );
 create index x_link_approvals_due on x_link_approvals (next_check_at) where lapsed_at is null;

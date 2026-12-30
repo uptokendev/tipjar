@@ -198,9 +198,11 @@ the handle), that the project is honest, or that it owns any coin. It opens noth
 never get this badge and keep their own [Prove with X](#prove-with-x) check.
 
 The badge ends when the jar's wallets, chains or X link change, when the jar gets a coin, when
-the account changes its username, or when the account could not be read for more than 3 days.
-The server reads it once a day with the app's Bearer Token. An ended badge does not come back by
-itself: sign in again. It needs `X_CLIENT_ID`, `X_CLIENT_SECRET` and `X_BEARER_TOKEN`.
+the account changes its username, or when X has said for more than 3 days that the account is
+gone or suspended. The server reads it once a day with the app's Bearer Token. An ended badge does
+not come back by itself: sign in again. When X does not answer the server at all (bad token, no
+credits, outage), no badge ends. It is hidden after 4 days without a read and shows again after
+the next good one. It needs `X_CLIENT_ID`, `X_CLIENT_SECRET` and `X_BEARER_TOKEN`.
 
 ## Coin jars
 
@@ -653,7 +655,10 @@ total under your provider plan.
 `GET /api/health` returns `{"ok":true,"network":"mainnet","xSignIn":false,"xCallback":null}`.
 When `X_CLIENT_ID` is set, `xSignIn` is `true` and `xCallback` is
 `<PUBLIC_URL>/api/x/callback`. With `X_BEARER_TOKEN` set as well, the answer also has
-`"xLink":true`. The website uses these to decide whether to offer X sign-in. The
+`"xLink":true` and `xLinkRecheck`: `lastReadAt`, `failingSince` and `lastStatus` of the daily
+read since the server started. A `failingSince` that is not `null` means X is not answering, for
+example with a dead token (401) or no credits (402); the server then tries again after 1, 2, 4,
+8 and at most every 12 hours. The website uses these to decide whether to offer X sign-in. The
 Docker image checks this route every 30 seconds.
 
 ### Set up the X app
@@ -687,8 +692,9 @@ in. The daily recheck of coin jars makes no X calls. Each instance makes at most
 calls an hour. Without `X_CLIENT_ID` the X check is off.
 
 For the [X badge for any jar](#x-badge-for-any-jar), also copy the app's **Bearer Token** (under
-**Keys and tokens**) into `X_BEARER_TOKEN`. It adds one `GET /2/users/:id` call a day for every
-jar that has the badge, which X bills like any other read.
+**Keys and tokens**) into `X_BEARER_TOKEN`. The server reads the accounts of jars
+that have the badge once a day, up to 100 in one `GET /2/users?ids=` call, which X bills as
+reads.
 
 ## For developers
 

@@ -44,7 +44,7 @@ export function solanaSigner(): Signer {
 export const X_APP = { clientId: "test-client", clientSecret: "test-secret", redirectUri: "https://buymeabeer.xyz/api/x/callback" };
 
 export async function setup(
-  opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher; fetchLogo?: LogoFetcher; ownerRegistry?: OwnerRegistry; officialX?: OfficialXService; xClient?: XClient; readXUser?: (id: string) => Promise<string | null> } = {},
+  opts: { onChain?: EvmVerifier["verifyOnChain"]; config?: Partial<Config>; checker?: TipChecker; start?: Date; fetchFile?: FileFetcher; fetchLogo?: LogoFetcher; ownerRegistry?: OwnerRegistry; officialX?: OfficialXService; xClient?: XClient; readXUsers?: (ids: string[]) => Promise<Map<string, string | null>> } = {},
 ) {
   // TEST_DATABASE_URL runs the same tests on a real Postgres with the production driver.
   // The schema is wiped first, so point it only at a throwaway database.
@@ -83,8 +83,8 @@ export async function setup(
     db,
     config,
     now: clock.now,
-    // Who each X account number is now (the daily read of the X badge); missing: X does not say.
-    readXUser: opts.readXUser ?? (async (id) => xHandles.get(id) ?? null),
+    // Who each X account number is now (the daily read of the X badge); missing: gone.
+    readXUsers: opts.readXUsers ?? (async (ids) => new Map(ids.map((id) => [id, xHandles.get(id) ?? null]))),
     officialX: opts.officialX ?? {
       async lookup(chain, token, o) {
         officialAsked.push({ key: `${chain}:${token}`, fresh: !!o?.fresh });
@@ -161,7 +161,7 @@ export async function setup(
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x2a" }));
     }) as unknown as typeof fetch,
   });
-  const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now: clock.now, fetchLogo: opts.fetchLogo });
+  const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now: clock.now, fetchLogo: opts.fetchLogo, xLinks: xCheck.links });
   const app = createApp({
     xOwner: xCheck.owner,
     xApprovals: xCheck.approvals,

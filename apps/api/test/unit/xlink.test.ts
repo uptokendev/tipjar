@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { STALE_MS, UNREADABLE_LAPSE_MS, X_RECHECK_MS, X_RETRY_MS } from "../../src/xapprovals.js";
+import { X_BACKOFF_MAX_MS, XUnanswered, xUserReader } from "../../src/xlink.js";
 import { X_CALLS_PER_HOUR } from "../../src/xowner.js";
 import { evmSigner, jarBody, setup, X_APP } from "../helpers.js";
 
@@ -14,7 +15,7 @@ afterEach(async () => {
   s = undefined;
 });
 
-const start = async (x: typeof APP | typeof X_APP = APP) => (s = await setup({ config: { x } }));
+const start = async (x: typeof APP | typeof X_APP = APP, readXUsers?: (ids: string[]) => Promise<Map<string, string | null>>) => (s = await setup({ config: { x }, readXUsers }));
 
 async function makeJar(slug: string, extra: Record<string, unknown> = {}, wallet = evmSigner()) {
   const jar = { ...jarBody(slug, wallet.address), links: { x: LINK } as Record<string, string>, ...extra };
@@ -53,6 +54,40 @@ async function finish(st: { state: string | null; cookie?: string }, user = USER
   return res.headers.get("location") ?? "";
 }
 const signIn = async (slug: string, user = USER) => finish(await startSignIn(slug), user);
+
+const reply = (status: number, body: unknown = {}) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+
+describe("reading X accounts", () => {
+  it("tells a gone or suspended account from a handle, and leaves out what X did not mention", async () => {
+    let url = "";
+    const body = {
+      data: [{ id: "1", username: "one" }],
+      errors: [
+        { resource_id: "2", type: "https://api.twitter.com/2/problems/resource-not-found", title: "Not Found Error" },
+        { value: "3", type: "https://api.twitter.com/2/problems/not-authorized-for-resource", title: "Forbidden" },
+        { resource_id: "4", type: "about:blank" },
+      ],
+    };
+    const read = xUserReader("secret", (async (u: string) => ((url = u), new Response(JSON.stringify(body)))) as unknown as typeof fetch);
+    expect([...(await read(["1", "2", "3", "4", "5"]))]).toEqual([["2", null], ["3", null], ["1", "one"]]);
+    expect(url).toBe("https://api.x.com/2/users?ids=1,2,3,4,5");
+  });
+
+  it.each([401, 402, 403, 404, 429, 500, 503])("treats %i as X not answering, and logs the code without the token", async (status) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(xUserReader("secret", reply(status))(["1"])).rejects.toMatchObject({ status });
+    expect(log.mock.calls.flat().join(" ")).toBe(`x user read failed: ${status}`);
+    log.mockRestore();
+  });
+
+  it("treats a network error or timeout as X not answering", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const read = xUserReader("secret", (async () => Promise.reject(new DOMException("secret", "TimeoutError"))) as unknown as typeof fetch);
+    await expect(read(["1"])).rejects.toBeInstanceOf(XUnanswered);
+    expect(log.mock.calls.flat().join(" ")).toBe("x user read failed: TimeoutError");
+    log.mockRestore();
+  });
+});
 
 describe("the X badge of a jar without a coin", () => {
   it("is off without X_BEARER_TOKEN", async () => {
@@ -156,7 +191,7 @@ describe("the X badge of a jar without a coin", () => {
     expect(await linkStatus("acme")).toMatchObject({ approval: { lapseReason: "handle_changed" } });
   });
 
-  it("keeps trying an unreadable account hourly and lapses after 3 days", async () => {
+  it("keeps trying a gone account hourly and lapses after 3 days", async () => {
     await start();
     await makeJar("acme");
     await signIn("acme");
@@ -177,6 +212,91 @@ describe("the X badge of a jar without a coin", () => {
     await signIn("acme");
     s!.clock.advance(STALE_MS + 1);
     expect(await badge("acme")).toEqual([]);
+  });
+
+  it("does not lapse while X does not answer, backs off, and says so in health", async () => {
+    let down = false;
+    const asked: string[][] = [];
+    await start(APP, async (ids) => {
+      asked.push(ids);
+      if (down) throw new XUnanswered(402);
+      return new Map(ids.map((id) => [id, USER.username]));
+    });
+    await makeJar("acme");
+    await signIn("acme");
+    const health = async () => (await s!.call("GET", "/api/health")).body.xLinkRecheck;
+    expect(await health()).toEqual({ lastReadAt: null, failingSince: null, lastStatus: null });
+    down = true;
+    s!.clock.advance(X_RECHECK_MS);
+    const since = s!.clock.now().toISOString();
+    await s!.xCheck.links.recheckDue();
+    expect(await health()).toEqual({ lastReadAt: null, failingSince: since, lastStatus: 402 });
+    // 1 h, 2 h, 4 h, 8 h, then 12 h at most: nothing is asked before its time.
+    for (const hours of [1, 2, 4, 8, 12, 12]) {
+      const calls = asked.length;
+      s!.clock.advance(hours * X_RETRY_MS - 1);
+      await s!.xCheck.links.recheckDue();
+      expect(asked.length).toBe(calls);
+      s!.clock.advance(1);
+      await s!.xCheck.links.recheckDue();
+      expect(asked.length).toBe(calls + 1);
+    }
+    expect(X_BACKOFF_MAX_MS).toBe(12 * X_RETRY_MS);
+    // Past the 3 days: still not lapsed. Past 4 days without a read: hidden.
+    s!.clock.advance(STALE_MS);
+    await s!.xCheck.links.recheckDue();
+    expect(await badge("acme")).toEqual([]);
+    expect(await linkStatus("acme")).toMatchObject({ approval: { live: false, lapseReason: "unreadable" } });
+    down = false;
+    s!.clock.advance(X_BACKOFF_MAX_MS);
+    await s!.xCheck.links.recheckDue();
+    expect(await badge("acme")).toHaveLength(1); // back without a new sign-in
+    expect(await health()).toEqual({ lastReadAt: s!.clock.now().toISOString(), failingSince: null, lastStatus: null });
+  });
+
+  it("counts the 3 days of a gone account from when X first said so", async () => {
+    let answer: "ok" | "gone" | "down" = "ok";
+    await start(APP, async (ids) => {
+      if (answer === "down") throw new XUnanswered(null);
+      return new Map(ids.map((id) => [id, answer === "gone" ? null : USER.username]));
+    });
+    await makeJar("acme");
+    await signIn("acme");
+    answer = "down";
+    s!.clock.advance(UNREADABLE_LAPSE_MS + X_RECHECK_MS);
+    await s!.xCheck.links.recheckDue();
+    answer = "gone";
+    s!.clock.advance(X_BACKOFF_MAX_MS);
+    await s!.xCheck.links.recheckDue();
+    expect((await s!.db.query("select lapsed_at from x_link_approvals")).rows).toEqual([{ lapsed_at: null }]);
+  });
+
+  it("reads several accounts in one call", async () => {
+    const asked: string[][] = [];
+    await start(APP, async (ids) => {
+      asked.push(ids);
+      return new Map(ids.map((id) => [id, s!.xHandles.get(id) ?? null]));
+    });
+    await makeJar("acme");
+    await signIn("acme");
+    s!.clock.advance(10 * 60_000);
+    await makeJar("other", { links: { x: "https://x.com/other" } });
+    await signIn("other", { id: "888", username: "Other" });
+    expect(await s!.xCheck.links.recheckDue()).toBe(0); // nothing due yet
+    s!.clock.advance(X_RECHECK_MS - 10 * 60_000);
+    expect(await s!.xCheck.links.recheckDue()).toBe(2); // the second is due in 10 minutes: same call
+    expect(asked).toEqual([["777", "888"]]);
+  });
+
+  it("puts the handle on the share card, so the preview picture changes with it", async () => {
+    await start();
+    await makeJar("acme");
+    const page = '<!doctype html><!--meta-start--><!--meta-end-->';
+    const image = async () => /acme\.png\?v=([0-9a-f]+)/.exec(await s!.share.page("/acme", page))![1];
+    const before = await image();
+    await signIn("acme");
+    s!.clock.advance(31_000); // share lookups are kept for 30 s
+    expect(await image()).not.toBe(before);
   });
 
   it("shares the hourly cap on X calls with the coin check", async () => {

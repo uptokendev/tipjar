@@ -193,7 +193,7 @@ export function createApp(deps: AppDeps) {
   const now = deps.now ?? (() => new Date());
   const limiter = deps.limiter ?? new RateLimiter();
   const rpcProxy = deps.rpcProxy ?? createRpcProxy({ network: config.network, overrides: config.rpcOverrides });
-  const share = deps.share ?? createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now });
+  const share = deps.share ?? createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now, xLinks: deps.xLinks });
   const app = new Hono();
 
   app.use(
@@ -249,8 +249,9 @@ export function createApp(deps: AppDeps) {
   // origin and its API on that host, since the sign-in cookie must reach the callback.
   app.get("/api/health", (c) => {
     const x = config.x && deps.xOwner ? config.x : undefined;
-    // xLink: the X badge for jars without a coin is on (only said when it is).
-    return c.json({ ok: true, network: config.network, xSignIn: !!x, xCallback: x?.redirectUri ?? null, ...(x && deps.xLinks?.enabled ? { xLink: true } : {}) });
+    // xLink: the X badge for jars without a coin is on (only said when it is), and how its
+    // daily read of X is doing: a dead X_BEARER_TOKEN or no credits shows as failingSince.
+    return c.json({ ok: true, network: config.network, xSignIn: !!x, xCallback: x?.redirectUri ?? null, ...(x && deps.xLinks?.enabled ? { xLink: true, xLinkRecheck: deps.xLinks.health() } : {}) });
   });
 
   /** A jar as the site and other services read it. Computed on every read, so a new proof shows by itself. */

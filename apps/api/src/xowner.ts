@@ -22,7 +22,7 @@ import type { Config } from "./config.js";
 import { createOfficialX, rpcSolanaAccounts, type OfficialX, type OfficialXService } from "./officialx.js";
 import { RateLimiter } from "./ratelimit.js";
 import { getJarById, rowToJar, type JarRow } from "./store.js";
-import { createXLinks, linkHandle, saveLinkApproval, xUserReader, type LinkLapseReason, type XLinks, type XUserReader } from "./xlink.js";
+import { createXLinks, linkHandle, saveLinkApproval, xUserReader, type LinkLapseReason, type XLinks, type XUsersReader } from "./xlink.js";
 import { createXApprovals, saveApproval, type XApprovals } from "./xapprovals.js";
 import {
   authorizeUrl,
@@ -273,12 +273,12 @@ export const X_CALLS_PER_HOUR = 300;
  * The X check as a server runs it: the official-X reader, the approvals, and (with config.x) the
  * sign-in. Without config.x approvals count for nothing and the routes are off.
  */
-export function createXCheck(deps: { db: Db; config: Config; now: () => Date; officialX?: OfficialXService; client?: XClient; readXUser?: XUserReader }) {
+export function createXCheck(deps: { db: Db; config: Config; now: () => Date; officialX?: OfficialXService; client?: XClient; readXUsers?: XUsersReader }) {
   const { db, config, now } = deps;
   const officialX = deps.officialX ?? createOfficialX({ network: config.network, solanaAccounts: rpcSolanaAccounts(config.network, config.rpcOverrides) });
   const approvals = createXApprovals({ db, officialX, now, enabled: !!config.x });
   const bearer = config.x?.bearerToken;
-  const links = createXLinks({ db, now, readUser: bearer ? (deps.readXUser ?? xUserReader(bearer)) : undefined });
+  const links = createXLinks({ db, now, readUsers: bearer ? (deps.readXUsers ?? xUserReader(bearer)) : undefined });
   const calls = new RateLimiter(() => now().getTime());
   const owner = config.x
     ? createXOwner({

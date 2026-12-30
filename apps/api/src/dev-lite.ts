@@ -51,7 +51,7 @@ const tips = createTipService({
   network: config.network,
   now: () => new Date(),
 });
-const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins });
+const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, xLinks: xCheck.links });
 const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share, xOwner: xCheck.owner, xApprovals: xCheck.approvals, xLinks: xCheck.links });
 // WEB_DIST: serve the built web app too, as the real server does.
 if (process.env.WEB_DIST) await serveWeb(app, process.env.WEB_DIST, share);

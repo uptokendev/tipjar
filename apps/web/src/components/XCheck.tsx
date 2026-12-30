@@ -1,7 +1,7 @@
 import { explorerAddressUrl, networkInfo, type Jar } from "@tipjar/core";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { getXStatus, xStartUrl, type NoXReason, type XLapseReason, type XStatus } from "../api";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { getHealth, getXStatus, xSignInWorks, xStartUrl, type NoXReason, type XLapseReason, type XStatus } from "../api";
 import { NETWORK } from "../config";
 
 const HANDLE = /^[A-Za-z0-9_]{1,15}$/;
@@ -29,11 +29,12 @@ function useXResult(): { params: URLSearchParams | null; dismiss: () => void } {
     const q = new URLSearchParams(window.location.search);
     return q.has("x") ? q : null;
   });
-  useEffect(() => {
+  // Out of the address before the page is painted (the X username in "as" too), so it is not shared or kept in history.
+  useLayoutEffect(() => {
     if (!params) return;
     const url = new URL(window.location.href);
     for (const k of ["x", "as", "why"]) url.searchParams.delete(k);
-    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   }, [params]);
   return { params, dismiss: () => setParams(null) };
 }
@@ -99,11 +100,20 @@ export function XResultBanner({ slug, open, approvedBy }: { slug: string; open: 
 /** Where the coin's X account comes from, in words. */
 const sourceText = (s: "metadata" | "dexscreener") => (s === "metadata" ? "the coin's own token data" : "the coin's DexScreener profile");
 
+/** Is X sign-in on, and can it finish from this page (xSignInWorks)? */
+export function useXSignIn(): { loading: boolean; on: boolean } {
+  const q = useQuery({ queryKey: ["health"], queryFn: getHealth, staleTime: 10 * 60_000, retry: 1 });
+  return { loading: q.isLoading, on: xSignInWorks(q.data) };
+}
+
 /** A coin jar whose beers are closed: who can open them with X, and the button to do it. */
 export function XCheck({ jar, symbol, fallback }: { jar: Jar; symbol: string | null; fallback: ReactNode }) {
   const burnNote = jar.burn ? <p className="muted small">Until then you can buy and burn it.</p> : null;
-  const q = useQuery({ queryKey: ["x", jar.slug], queryFn: () => getXStatus(jar.slug), staleTime: 60_000, retry: 1 });
+  const x = useXSignIn();
+  const q = useQuery({ queryKey: ["x", jar.slug], queryFn: () => getXStatus(jar.slug), staleTime: 60_000, retry: 1, enabled: x.on });
   const [confirming, setConfirming] = useState(false);
+  if (x.loading) return <p className="muted small">Looking up this coin's X account…</p>;
+  if (!x.on) return <>{fallback}</>; // no X sign-in on this site, or not from this page's address
   if (q.isLoading) return <p className="muted small">Looking up this coin's X account…</p>;
   if (q.error) return <p className="muted small">Could not look up this coin's X account. Reload the page to try again.</p>;
   const status = q.data;
@@ -121,7 +131,16 @@ export function XCheck({ jar, symbol, fallback }: { jar: Jar; symbol: string | n
           <p className="muted small">
             @{o.handle} is the X account in {sourceText(o.source)}. Anyone can start, only @{o.handle} can finish.
           </p>
-          <button type="button" className="button dark" onClick={() => setConfirming(true)}>
+          <button
+            type="button"
+            className="button dark"
+            disabled={q.isFetching}
+            onClick={async () => {
+              // Read the jar again first: the screen shows the wallets as they are now.
+              const fresh = await q.refetch();
+              if (fresh.isSuccess && fresh.data?.official.status === "found") setConfirming(true);
+            }}
+          >
             <XLogo /> Prove with X
           </button>
           {confirming && <XConfirm jar={jar} status={status} handle={o.handle} symbol={symbol} onClose={() => setConfirming(false)} />}
@@ -144,7 +163,8 @@ function XConfirm({ jar, status, handle, symbol, onClose }: { jar: Jar; status: 
     return () => d?.close();
   }, []);
   const coinNet = networkInfo(status.coin.chain, NETWORK).name;
-  const evm = jar.wallets.evm;
+  // From the same answer as the version below: the sign-in covers exactly the wallets shown here.
+  const evm = status.wallets.evm;
   return (
     <dialog ref={ref} className="x-confirm" aria-labelledby="x-confirm-title" onClose={onClose} onCancel={onClose}>
       <div className="x-confirm-body">
@@ -167,9 +187,9 @@ function XConfirm({ jar, status, handle, symbol, onClose }: { jar: Jar; status: 
           </dd>
           <dt>Wallets that receive beers</dt>
           <dd>
-            {jar.wallets.solana && (
+            {status.wallets.solana && (
               <div>
-                Solana: <span className="mono">{jar.wallets.solana.address}</span>
+                Solana: <span className="mono">{status.wallets.solana.address}</span>
               </div>
             )}
             {evm && (

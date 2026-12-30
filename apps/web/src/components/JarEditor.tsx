@@ -27,13 +27,14 @@ import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAccount, useConnect, useDisconnect, useSignMessage } from "wagmi";
 import { useQuery } from "@tanstack/react-query";
-import { checkSlug, createChallenge, createJar, getHealth, getTokenInfo, LOGO_MAX_BYTES, updateJar, uploadLogo, type Proof, type PublicJar } from "../api";
+import { checkSlug, createChallenge, createJar, getTokenInfo, LOGO_MAX_BYTES, updateJar, uploadLogo, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
 import { Beer } from "./Beer";
 import { ShareJar } from "./ShareJar";
 import { TipMessages } from "./TipMessages";
 import { VerifyJar } from "./VerifyJar";
+import { useXSignIn } from "./XCheck";
 
 type Props = { mode: "create" } | { mode: "edit"; jar: PublicJar };
 
@@ -80,8 +81,8 @@ export function JarEditor(props: Props) {
   const [error, setError] = useState<string | null>(null);
   const [slugStatus, setSlugStatus] = useState<{ available: boolean; reason?: string } | null>(null);
   const [created, setCreated] = useState<PublicJar | null>(null);
-  // Only mention X sign-in when this instance has it set up (the API's /api/health says so).
-  const xSignIn = useQuery({ queryKey: ["health"], queryFn: getHealth, staleTime: 10 * 60_000, retry: 1 }).data?.xSignIn === true;
+  // Only mention X sign-in when this instance has it set up and it works from this page (/api/health).
+  const xSignIn = useXSignIn().on;
 
   // Suggest the slug from the name until the user edits it.
   useEffect(() => {

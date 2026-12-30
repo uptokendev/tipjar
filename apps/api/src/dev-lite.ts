@@ -52,7 +52,7 @@ const tips = createTipService({
   now: () => new Date(),
 });
 const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins });
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share, xOwner: xCheck.owner, xApprovals: xCheck.approvals });
+const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share, xOwner: xCheck.owner, xApprovals: xCheck.approvals, xLinks: xCheck.links });
 // WEB_DIST: serve the built web app too, as the real server does.
 if (process.env.WEB_DIST) await serveWeb(app, process.env.WEB_DIST, share);
 // Claims whose tab was closed before the chain confirmed them.
@@ -80,8 +80,7 @@ let xChecking = false;
 const xRecheck = setInterval(() => {
   if (xChecking || !config.x) return;
   xChecking = true;
-  xCheck.approvals
-    .recheckDue()
+  Promise.all([xCheck.approvals.recheckDue(), xCheck.links.recheckDue()])
     .catch((e) => console.error("x approval recheck", e))
     .finally(() => (xChecking = false));
 }, 60_000);

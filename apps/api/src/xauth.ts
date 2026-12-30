@@ -29,6 +29,8 @@ export interface XAppConfig {
   clientSecret: string;
   /** PUBLIC_URL + /api/x/callback: registered with the X app. */
   redirectUri: string;
+  /** The app's bearer token (X_BEARER_TOKEN), for the daily handle read of the X badge (xlink.ts). */
+  bearerToken?: string;
 }
 
 /** What the sign-in cookie holds. */
@@ -40,6 +42,8 @@ export interface XSignIn {
   version: number;
   chain: string;
   token: string;
+  /** "link": the X badge of a jar without a coin (chain and token are empty). Else the coin check. */
+  purpose?: "link";
   /** Milliseconds since the epoch. */
   expires: number;
 }
@@ -81,7 +85,7 @@ export function openSignIn(value: string | undefined, key: Buffer, now: number):
     return { ok: false, why: "invalid" };
   }
   const str = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 200;
-  if (!s || !str(s.state) || !str(s.verifier) || !str(s.jarId) || !str(s.slug) || !str(s.chain) || !str(s.token) || !Number.isInteger(s.version) || typeof s.expires !== "number") {
+  if (!s || !str(s.state) || !str(s.verifier) || !str(s.jarId) || !str(s.slug) || (s.purpose !== "link" && (!str(s.chain) || !str(s.token))) || !Number.isInteger(s.version) || typeof s.expires !== "number") {
     return { ok: false, why: "invalid" };
   }
   if (s.expires <= now) return { ok: false, why: "expired" };

@@ -254,12 +254,12 @@ export function JarEditor(props: Props) {
               : !created.burn
                 ? created.tipsAllowed
                   ? `Anyone can buy ${created.name} a beer from $1.`
-                  : "Beers open once the coin's launchpad confirms the owner."
+                  : "Beers open once the coin's owner is confirmed. The jar page shows how."
               : created.tipsAllowed
                 ? `Anyone can buy ${created.name} a beer from $1, or buy your token and burn it.`
                 : created.burn.tipsOff
                   ? "Anyone can buy your token and burn it."
-                  : "Anyone can buy your token and burn it. Plain beers open once the coin's launchpad confirms the owner."}
+                  : "Anyone can buy your token and burn it. Plain beers open once the coin's owner is confirmed. The jar page shows how."}
           </p>
           <a className="button primary" href={`/${created.slug}`}>
             Open the jar
@@ -381,6 +381,11 @@ export function JarEditor(props: Props) {
       <div className="card">
         <h2>Wallets that receive beers</h2>
         <p className="muted small">Add at least one. Beers go straight to these wallets. Each wallet signs one free message to prove it is yours.</p>
+        {props.mode === "edit" && props.jar.ownerProof === "x" && props.jar.ownerX && (
+          <div className="hint">
+            @{props.jar.ownerX} approved this jar on X. If you change its wallets or its coin, beers close until @{props.jar.ownerX} proves it again.
+          </div>
+        )}
 
         <div className="label">EVM wallet (Ethereum, Base, Arbitrum, BNB Chain, Robinhood Chain)</div>
         {evmWallet ? (
@@ -475,8 +480,8 @@ export function JarEditor(props: Props) {
         <div className="card">
           <h2>Coin (optional)</h2>
           <p className="muted small">
-            If this jar is for a coin, name it here. Beers then open only once the coin's launchpad confirms that a wallet on this
-            jar owns it.
+            If this jar is for a coin, name it here. Beers then open only once the coin's owner confirms this jar: the coin's X
+            account signs in on the jar page, or the coin's launchpad confirms that a wallet on this jar owns it.
           </p>
           <label className="check-row">
             <input type="checkbox" checked={coinOn} onChange={(e) => setCoinOn(e.target.checked)} /> This jar is for a coin
@@ -534,9 +539,10 @@ export function JarEditor(props: Props) {
               <input type="checkbox" checked={tipsOff} onChange={(e) => setTipsOff(e.target.checked)} /> Only Buy & burn: switch plain beers off
             </label>
             <div className="hint">
-              Plain beers stay closed until the coin's launchpad confirms that a wallet on this jar owns this token. Until then people
-              can only buy and burn it. They see "This project has not proven it owns this token" unless the launchpad confirms it or
-              your tipjar.json lists it. The Verify card gives the file with the token in it.
+              Plain beers stay closed until the coin's owner confirms this jar: the coin's X account signs in on the jar page, or the
+              coin's launchpad confirms that a wallet on this jar owns this token. Until then people can only buy and burn it. They see
+              "This project has not proven it owns this token" unless one of those confirms it or your tipjar.json lists it. The Verify
+              card gives the file with the token in it.
             </div>
           </>
         )}

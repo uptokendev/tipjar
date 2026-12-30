@@ -7,6 +7,7 @@ import { getTokenInfo, type PublicVerification } from "../api";
 import { NETWORK } from "../config";
 import { compactUnits, dollars, TipFeed, useTips } from "../components/TipFeed";
 import { TipForm } from "../components/TipForm";
+import { XApprovedPill, XCheck, XResultBanner } from "../components/XCheck";
 
 const initials = (name: string) =>
   name
@@ -59,7 +60,22 @@ function Totals({ jar }: { jar: Jar }) {
   );
 }
 
-export function JarPage({ jar, walletsChangedAt, verified, burnProven, tipsAllowed }: { jar: Jar; walletsChangedAt?: string | null; verified?: PublicVerification[]; burnProven?: boolean; tipsAllowed?: boolean }) {
+export function JarPage({
+  jar,
+  walletsChangedAt,
+  verified,
+  burnProven,
+  tipsAllowed,
+  ownerX,
+}: {
+  jar: Jar;
+  walletsChangedAt?: string | null;
+  verified?: PublicVerification[];
+  burnProven?: boolean;
+  tipsAllowed?: boolean;
+  /** The coin's X handle that approved this jar (ownerProof "x"). */
+  ownerX?: string | null;
+}) {
   // Founder 2026-12-29: two buttons, "Buy a beer" and "Buy & burn"; a jar can switch plain tips off.
   // ?mode=burn (website buttons in burn mode) opens on the Buy & burn tab.
   const [mode, setMode] = useState<"tip" | "burn">(() =>
@@ -69,7 +85,7 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven, tipsAllow
   const links = Object.entries(jar.links ?? {}).filter(([, v]) => v) as [string, string][];
   const chains = jarChains(jar);
   const coin = jarCoin(jar);
-  // The jar offers beers, but its coin's launchpad has not confirmed the owner: no beers for now.
+  // The jar offers beers, but its coin's owner is not confirmed (launchpad or X): no beers for now.
   const ownerPending = !!coin && !jar.burn?.tipsOff && tipsAllowed === false;
   const tabs = !!jar.burn && !jar.burn.tipsOff && !ownerPending;
   const shown = jar.burn && !tabs ? "burn" : mode;
@@ -91,6 +107,7 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven, tipsAllow
               <p className="warn">Preview jar built from a link. Not registered.</p>
             ) : (
               <div className="verified-row">
+                {ownerX && <XApprovedPill handle={ownerX} />}
                 {verified?.length ? (
                   verified.map((v) => (
                     <a key={v.kind} className="pill pill-ok" href={v.url} target="_blank" rel="noreferrer noopener" title={`${v.label} lists this jar and its wallets in its tipjar.json file`}>
@@ -117,14 +134,21 @@ export function JarPage({ jar, walletsChangedAt, verified, burnProven, tipsAllow
           </div>
         )}
         {jar.slug !== "preview" && <Totals jar={jar} />}
-        {ownerPending && (
-          <p className="muted small">
-            Beers to this jar's wallet open once the coin's launchpad confirms the owner of {token.data?.symbol ?? "its coin"}.
-            {jar.burn ? " Until then you can buy and burn it." : ""}
-          </p>
+        {ownerPending && jar.slug !== "preview" && (
+          <XCheck
+            jar={jar}
+            symbol={token.data?.symbol ?? null}
+            fallback={
+              <p className="muted small">
+                Beers to this jar's wallet open once the coin's launchpad confirms the owner of {token.data?.symbol ?? "its coin"}.
+                {jar.burn ? " Until then you can buy and burn it." : ""}
+              </p>
+            }
+          />
         )}
       </div>
       <div className="jar-buy">
+        {jar.slug !== "preview" && coin && <XResultBanner slug={jar.slug} open={!!tipsAllowed} approvedBy={ownerX ?? null} />}
         {changedDaysAgo !== null && changedDaysAgo < 7 && (
           <div className="card warn-card">
             The receiving wallets{coin ? " or the coin" : ""} of this jar changed{" "}

@@ -3,8 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   createOfficialX,
   DEXSCREENER_CHAIN,
+  gatewayRedirect,
+  ipfsFile,
   METAPLEX_PROGRAM,
   metadataUrl,
+  metadataUrls,
   metaplexUri,
   OFFICIAL_FAILED_TTL_MS,
   OFFICIAL_TTL_MS,
@@ -17,7 +20,10 @@ import { FetchFailure, type FetchedFile } from "../../src/safefetch.js";
 
 const MINT = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
 const TOKEN = "0x532f27101965dd16442E59d40670FaF5eBB142E4";
-const URI = "https://ipfs.io/ipfs/QmMetadataFileForThisCoin1234567890";
+const URI = "https://ipfs.io/ipfs/QmMetadataFileForThisCoin1234567890"; // not a real CID: read once, no other gateway
+// Real CIDs: a pump.fun metadata file (v0) and a v1 one.
+const CID0 = "QmYfe8zVGHA1heej47AkBX3Nnetg2h2kqj5yymz1xyKeHb";
+const CID1 = "bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy";
 
 const str = (s: string, pad = 0) => {
   const bytes = Buffer.concat([Buffer.from(s, "utf8"), Buffer.alloc(Math.max(0, pad - Buffer.byteLength(s)))]);
@@ -52,8 +58,9 @@ const splMint = (): SolanaAccount => ({ owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf
 function world(network: "mainnet" | "testnet" = "mainnet") {
   const metaplexPda = PublicKey.findProgramAddressSync([Buffer.from("metadata"), new PublicKey(METAPLEX_PROGRAM).toBuffer(), new PublicKey(MINT).toBuffer()], new PublicKey(METAPLEX_PROGRAM))[0].toBase58();
   const accounts = new Map<string, SolanaAccount>();
-  const files = new Map<string, unknown | Error | FetchedFile>();
+  const files = new Map<string, unknown | Error | FetchedFile | (() => unknown)>();
   const asked: string[] = [];
+  const timeouts: (number | undefined)[] = [];
   const state = { rpcDown: false, t: 1_000_000 };
   const officialX = createOfficialX({
     network,
@@ -63,16 +70,18 @@ function world(network: "mainnet" | "testnet" = "mainnet") {
       if (state.rpcDown) throw new Error("connect ECONNREFUSED");
       return addresses.map((a) => accounts.get(a) ?? null);
     },
-    fetchJson: async (url, { maxBytes }) => {
+    fetchJson: async (url, { maxBytes, timeoutMs }) => {
       asked.push(`${url} (${maxBytes})`);
-      const v = files.get(url);
+      timeouts.push(timeoutMs);
+      let v = files.get(url);
+      if (typeof v === "function") v = await (v as () => unknown)();
       if (v === undefined) return { status: 404, body: "", url };
       if (v instanceof Error) throw v;
       if (v && typeof v === "object" && "status" in (v as object) && "body" in (v as object)) return v as FetchedFile;
       return { status: 200, body: typeof v === "string" ? v : JSON.stringify(v), url };
     },
   });
-  return { officialX, accounts, files, asked, state, metaplexPda };
+  return { officialX, accounts, files, asked, timeouts, state, metaplexPda };
 }
 
 const dex = (chain: string, address: string, socials: unknown[]) => ({ chainId: chain, baseToken: { address }, info: { socials } });
@@ -90,8 +99,8 @@ describe("the coin's official X on Solana: token metadata first", () => {
 
   it("reads extensions.twitter, and a Token-2022 mint's own metadata extension", async () => {
     const w = world();
-    w.accounts.set(MINT, token2022Account(MINT, "ipfs://QmToken2022MetadataFile123456789"));
-    w.files.set("https://ipfs.io/ipfs/QmToken2022MetadataFile123456789", { extensions: { twitter: "twitter.com/coin_2022" } });
+    w.accounts.set(MINT, token2022Account(MINT, `ipfs://${CID0}`));
+    w.files.set(`https://ipfs.filebase.io/ipfs/${CID0}`, { extensions: { twitter: "twitter.com/coin_2022" } });
     expect(await w.officialX.lookup("solana", MINT)).toEqual({ status: "found", handle: "coin_2022", source: "metadata" });
   });
 
@@ -260,11 +269,140 @@ describe("caching the answer", () => {
   });
 });
 
+describe("a metadata file on IPFS", () => {
+  const PUMP = `https://ipfs.io/ipfs/${CID0}`;
+  const on = (gateway: string, cid = CID0, path = "") => `https://${gateway}/ipfs/${cid}${path}`;
+  const META = { name: "Coin", twitter: "https://x.com/CoinOfficial" };
+  const solana = (uri: string) => {
+    const w = world();
+    w.accounts.set(MINT, splMint());
+    w.accounts.set(w.metaplexPda, metaplexAccount(MINT, uri));
+    w.files.set(DEX_SOL, [dex("solana", MINT, [{ type: "twitter", url: "https://x.com/FromDex" }])]);
+    return w;
+  };
+  const fileAsks = (w: ReturnType<typeof world>) => w.asked.filter((a) => !a.startsWith("rpc:")).map((a) => a.replace(/ \(\d+\)$/, ""));
+
+  it("finds the CID in ipfs://, gateway paths and gateway subdomains, strictly", () => {
+    expect(ipfsFile(`ipfs://${CID0}`)).toEqual({ cid: CID0, path: "" });
+    expect(ipfsFile(`ipfs://ipfs/${CID1}/meta.json`)).toEqual({ cid: CID1, path: "/meta.json" });
+    expect(ipfsFile(PUMP)).toEqual({ cid: CID0, path: "" });
+    expect(ipfsFile(`https://cf-ipfs.com/ipfs/${CID0}/a/b.json?filename=b.json#x`)).toEqual({ cid: CID0, path: "/a/b.json" });
+    expect(ipfsFile(`https://${CID1}.ipfs.nftstorage.link/`)).toEqual({ cid: CID1, path: "" });
+    expect(ipfsFile(`https://${CID1}.ipfs.dweb.link/1.json`)).toEqual({ cid: CID1, path: "/1.json" });
+    for (const bad of [
+      "https://coin.example/meta.json",
+      "https://ipfs.io/ipfs/QmMetadataFileForThisCoin1234567890", // not a CID
+      `https://ipfs.io/ipfs/${CID0.slice(0, -1)}`,
+      `https://ipfs.io/ipfs/${CID0}0`,
+      `https://ipfs.io/ipfs/${CID0.replace("Y", "0")}`, // 0 is not base58
+      `https://ipfs.io/ipfs/${CID1.toUpperCase()}`,
+      `https://ipfs.io/ipfs/${CID0}/../../etc/passwd`,
+      `https://ipfs.io/ipfs/${CID0}/a%2F..%2Fb`,
+      `https://ipfs.io/ipfs/${CID0}//x`,
+      `https://ipfs.io/ipns/${CID0}`,
+      `http://ipfs.io/ipfs/${CID0}`,
+      `https://ipfs.io:8443/ipfs/${CID0}`,
+      `https://user@ipfs.io/ipfs/${CID0}`,
+      `https://${CID0.toLowerCase()}.ipfs.dweb.link/`,
+      `ipfs://${CID0}/../x`,
+      `ipfs://${CID0}?x=1`,
+      "ipfs://short",
+    ]) {
+      expect(ipfsFile(bad), bad).toBeNull();
+    }
+  });
+
+  it("lists the named link first, then the other gateways, 3 reads at most", () => {
+    expect(metadataUrls(PUMP)).toEqual([PUMP, on("ipfs.filebase.io"), on("4everland.io")]);
+    expect(metadataUrls(`ipfs://${CID1}/m.json`)).toEqual([on("ipfs.filebase.io", CID1, "/m.json"), on("4everland.io", CID1, "/m.json"), on("gateway.pinata.cloud", CID1, "/m.json")]);
+    expect(metadataUrls(`https://4everland.io/ipfs/${CID0}`)).toEqual([on("4everland.io"), on("ipfs.filebase.io"), on("gateway.pinata.cloud")]);
+    expect(metadataUrls("https://coin.example/meta.json")).toEqual(["https://coin.example/meta.json"]);
+    expect(metadataUrls("http://coin.example/meta.json")).toEqual([]);
+  });
+
+  it("a gateway that fails in any way hands over to the next one", async () => {
+    const failures: [string, unknown][] = [
+      ["network error", new FetchFailure("Could not reach the site (ECONNRESET)", false)],
+      ["timeout", new FetchFailure("The site took too long to answer", false)],
+      ["name gone", new FetchFailure("The site's name does not exist", true)],
+      ["429", { status: 429, body: "", url: PUMP }],
+      ["503", { status: 503, body: "", url: PUMP }],
+      ["404", undefined],
+      ["not JSON", "<html>rate limited</html>"],
+      ["JSON array", [1]],
+    ];
+    for (const [name, failure] of failures) {
+      const w = solana(PUMP);
+      if (failure !== undefined) w.files.set(PUMP, failure);
+      w.files.set(on("ipfs.filebase.io"), META);
+      expect(await w.officialX.lookup("solana", MINT), name).toEqual({ status: "found", handle: "CoinOfficial", source: "metadata" });
+      expect(fileAsks(w), name).toEqual([PUMP, on("ipfs.filebase.io")]);
+    }
+  });
+
+  it("reads the same file on every gateway: the first good answer counts", async () => {
+    const w = solana(`ipfs://${CID0}`);
+    w.files.set(on("ipfs.filebase.io"), { status: 502, body: "", url: "" });
+    w.files.set(on("4everland.io"), META);
+    w.files.set(on("gateway.pinata.cloud"), { twitter: "https://x.com/NotAsked" });
+    expect(await w.officialX.lookup("solana", MINT)).toMatchObject({ status: "found", handle: "CoinOfficial" });
+    expect(fileAsks(w)).toEqual([on("ipfs.filebase.io"), on("4everland.io")]);
+  });
+
+  it("stops after 3 failed reads: a failure, and DexScreener does not stand in", async () => {
+    const w = solana(PUMP);
+    w.files.set(PUMP, { status: 429, body: "", url: PUMP });
+    w.files.set(on("ipfs.filebase.io"), new FetchFailure("The site took too long to answer", false));
+    w.files.set(on("gateway.pinata.cloud"), META); // a 4th gateway is never asked
+    const r = await w.officialX.lookup("solana", MINT);
+    expect(r.status).toBe("failed");
+    expect(fileAsks(w)).toEqual([PUMP, on("ipfs.filebase.io"), on("4everland.io")]);
+    expect(w.asked.some((a) => a.includes("dexscreener"))).toBe(false);
+  });
+
+  it("all reads together within 12 seconds", async () => {
+    const timedOut = (w: ReturnType<typeof world>, ms: number) => () => {
+      w.state.t += ms;
+      throw new FetchFailure("The site took too long to answer", false);
+    };
+    // Two reads that use their full 5 s: the third gets the 2 s that are left.
+    const w = solana(PUMP);
+    w.files.set(PUMP, timedOut(w, 5_000));
+    w.files.set(on("ipfs.filebase.io"), timedOut(w, 5_000));
+    w.files.set(on("4everland.io"), META);
+    expect((await w.officialX.lookup("solana", MINT)).status).toBe("found");
+    expect(w.timeouts).toEqual([5_000, 5_000, 2_000]);
+
+    // Under a second left: no third read, and the lookup fails.
+    const w2 = solana(PUMP);
+    w2.files.set(PUMP, timedOut(w2, 5_500));
+    w2.files.set(on("ipfs.filebase.io"), timedOut(w2, 5_600));
+    w2.files.set(on("4everland.io"), META);
+    expect((await w2.officialX.lookup("solana", MINT)).status).toBe("failed");
+    expect(fileAsks(w2)).toEqual([PUMP, on("ipfs.filebase.io")]);
+  });
+
+  it("a gateway may hand the file on only to the CID's subdomain on itself", () => {
+    expect(gatewayRedirect("4everland.io", `${CID1}.ipfs.4everland.io`)).toBe(true);
+    expect(gatewayRedirect("4everland.io", `${CID1}.ipfs.evil.example`)).toBe(false);
+    expect(gatewayRedirect("4everland.io", "evil.ipfs.4everland.io")).toBe(false);
+    expect(gatewayRedirect("4everland.io", `x.${CID1}.ipfs.4everland.io`)).toBe(false);
+    expect(gatewayRedirect("coin.example", `${CID1}.ipfs.coin.example`)).toBe(false); // not a gateway we know
+  });
+
+  it("a link that is not on IPFS is read once, as before", async () => {
+    const w = solana("https://coin.example/meta.json");
+    w.files.set("https://coin.example/meta.json", { status: 503, body: "", url: "" });
+    expect((await w.officialX.lookup("solana", MINT)).status).toBe("failed");
+    expect(fileAsks(w)).toEqual(["https://coin.example/meta.json"]);
+  });
+});
+
 describe("reading a metadata file safely", () => {
   it("only https, and ipfs:// and ar:// through a gateway", () => {
     expect(metadataUrl("https://ipfs.io/ipfs/Qm123")).toBe("https://ipfs.io/ipfs/Qm123");
-    expect(metadataUrl("ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG")).toBe("https://ipfs.io/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG");
-    expect(metadataUrl("ipfs://ipfs/bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy")).toBe("https://ipfs.io/ipfs/bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy");
+    expect(metadataUrl("ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG")).toBe("https://ipfs.filebase.io/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG");
+    expect(metadataUrl("ipfs://ipfs/bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy")).toBe("https://ipfs.filebase.io/ipfs/bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy");
     expect(metadataUrl(`ar://${"a".repeat(43)}`)).toBe(`https://arweave.net/${"a".repeat(43)}`);
     for (const bad of ["http://coin.example/m.json", "file:///etc/passwd", "ipfs://../../etc", "ipfs://short", "ar://x", "gopher://x", "not a url", "data:application/json,{}"]) {
       expect(metadataUrl(bad), bad).toBeNull();

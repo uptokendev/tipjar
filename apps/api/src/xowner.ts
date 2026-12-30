@@ -35,6 +35,7 @@ import {
   signInCookie,
   stateHash,
   X_COOKIE,
+  XBusyError,
   createXClient,
   type XAppConfig,
   type XClient,
@@ -48,6 +49,8 @@ export interface XStatus {
   coin: { chain: string; token: string };
   /** The jar's version: the confirm screen sends it back, so the sign-in covers the wallets it showed. */
   version: number;
+  /** The jar's receiving wallets at that version: the confirm screen shows these, from this one answer. */
+  wallets: { solana: { address: string } | null; evm: { address: string; chains: string[] } | null };
   official: { status: "found"; handle: string; source: "metadata" | "dexscreener" } | { status: "none"; reason: string } | { status: "failed" };
   approval: { handle: string; approvedAt: string; live: boolean; lapseReason: string | null } | null;
 }
@@ -70,7 +73,7 @@ export function createXOwner(deps: {
   client: XClient;
   publicUrl: string;
   now: () => Date;
-  /** Asked right before each paid X API call (a site-wide cap); false: "busy". */
+  /** Asked once X gave a token, right before the paid users/me call (a site-wide cap); false: "busy". */
   mayCallX?: () => boolean;
 }): XOwner {
   const { db, app, officialX, approvals, client, publicUrl, now } = deps;
@@ -85,12 +88,17 @@ export function createXOwner(deps: {
   const noneParams = (o: Extract<OfficialX, { status: "none" }>) => ({ why: o.reason });
 
   async function status(row: JarRow): Promise<XStatus | null> {
-    const coin = jarCoin(rowToJar(row));
+    const jar = rowToJar(row);
+    const coin = jarCoin(jar);
     if (!coin) return null;
     const [official, approval] = await Promise.all([officialX.lookup(coin.chain, coin.token), approvals.stateFor(row)]);
     return {
       coin,
       version: row.version,
+      wallets: {
+        solana: jar.wallets.solana ? { address: jar.wallets.solana.address } : null,
+        evm: jar.wallets.evm ? { address: jar.wallets.evm.address, chains: [...jar.wallets.evm.chains] } : null,
+      },
       // Why a read failed stays in the server log: it can name the RPC provider.
       official: official.status === "failed" ? { status: "failed" } : official,
       approval: approval && {
@@ -143,11 +151,14 @@ export function createXOwner(deps: {
     if (official.status === "failed") return done(s.slug, "failed");
     if (official.status === "none") return done(s.slug, "none", noneParams(official));
 
-    if (deps.mayCallX && !deps.mayCallX()) return done(s.slug, "busy");
     let user;
     try {
-      user = await client.whoSignedIn(params.code, s.verifier);
+      // The site-wide cap counts users/me calls only: a code X refuses costs nothing and does not count.
+      user = await client.whoSignedIn(params.code, s.verifier, () => {
+        if (deps.mayCallX && !deps.mayCallX()) throw new XBusyError("too many X calls this hour");
+      });
     } catch (e) {
+      if (e instanceof XBusyError) return done(s.slug, "busy");
       console.warn("x sign-in", s.slug, (e as Error).message);
       return done(s.slug, "x_error");
     }
@@ -181,7 +192,7 @@ export function createXOwner(deps: {
   return { status, start, callback, resultUrl: (state, result) => to(slugOf(state), result) };
 }
 
-/** Most X API sign-in calls an hour, all visitors together (X API is paid per use). */
+/** Most X users/me calls an hour, all visitors together (X API is paid per use). Counted only after X gave a token. */
 export const X_CALLS_PER_HOUR = 300;
 
 /**

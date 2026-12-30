@@ -124,6 +124,8 @@ export function readCookie(header: string | undefined, name: string): string | u
 }
 
 export class XApiError extends Error {}
+/** Thrown by a beforeMe hook: the paid call may not be made now. */
+export class XBusyError extends Error {}
 
 /** The X account behind a sign-in. */
 export interface XUser {
@@ -132,8 +134,12 @@ export interface XUser {
 }
 
 export interface XClient {
-  /** Trades the code for a token, reads who signed in, then revokes the token. */
-  whoSignedIn(code: string, verifier: string): Promise<XUser>;
+  /**
+   * Trades the code for a token, reads who signed in, then revokes the token. `beforeMe` runs
+   * only once X gave a token, right before the paid users/me call; it may throw to skip that call
+   * (the token is still revoked).
+   */
+  whoSignedIn(code: string, verifier: string, beforeMe?: () => void): Promise<XUser>;
 }
 
 async function readJson(res: Response): Promise<unknown> {
@@ -169,12 +175,13 @@ export function createXClient(cfg: XAppConfig, f: typeof fetch = fetch): XClient
       signal: AbortSignal.timeout(X_TIMEOUT_MS),
     });
   return {
-    async whoSignedIn(code, verifier) {
+    async whoSignedIn(code, verifier, beforeMe) {
       const tokenRes = await post(X_TOKEN_URL, { grant_type: "authorization_code", code, redirect_uri: cfg.redirectUri, code_verifier: verifier, client_id: cfg.clientId });
       const tokenJson = (await readJson(tokenRes)) as { access_token?: unknown; token_type?: unknown } | null;
       if (!tokenRes.ok || typeof tokenJson?.access_token !== "string" || !tokenJson.access_token) throw new XApiError(`X did not give a token (${tokenRes.status})`);
       const token = tokenJson.access_token;
       try {
+        beforeMe?.();
         const meRes = await f(X_ME_URL, { headers: { authorization: `Bearer ${token}`, accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(X_TIMEOUT_MS) });
         const me = (await readJson(meRes)) as { data?: { id?: unknown; username?: unknown } } | null;
         const id = me?.data?.id;

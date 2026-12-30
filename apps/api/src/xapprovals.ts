@@ -42,8 +42,18 @@ export interface XApprovalRow {
   lapse_reason: LapseReason | null;
 }
 
-/** Is this approval live for the jar as it is now? Else why not. */
-export function approvalState(a: XApprovalRow, row: JarRow): { live: true } | { live: false; reason: LapseReason } {
+/**
+ * Not read for this long: the daily recheck has not run (worker stopped, X switched off for a
+ * while), so the approval stops opening beers until a recheck reads the handle again.
+ */
+export const STALE_MS = UNREADABLE_LAPSE_MS + X_RECHECK_MS;
+
+/**
+ * Is this approval live for the jar as it is now? Else why not. With `now`, an approval whose
+ * handle was last read more than STALE_MS ago is not live either ("unreadable"); the recheck
+ * leaves `now` out, so it reads the handle again instead of ending the approval for that.
+ */
+export function approvalState(a: XApprovalRow, row: JarRow, now?: Date): { live: true } | { live: false; reason: LapseReason } {
   if (a.lapsed_at) return { live: false, reason: a.lapse_reason ?? "handle_changed" };
   const jar = rowToJar(row);
   const coin = jarCoin(jar);
@@ -51,6 +61,7 @@ export function approvalState(a: XApprovalRow, row: JarRow): { live: true } | { 
   // A change in the same millisecond as the approval counts as after it.
   if (row.wallets_changed_at && new Date(row.wallets_changed_at).getTime() >= new Date(a.approved_at).getTime()) return { live: false, reason: "wallets_changed" };
   if (jarAddressKey(jar) !== a.wallets) return { live: false, reason: "wallets_changed" };
+  if (now && now.getTime() - new Date(a.checked_at).getTime() > STALE_MS) return { live: false, reason: "unreadable" };
   return { live: true };
 }
 
@@ -88,8 +99,10 @@ export async function saveApproval(q: Queryable, a: XApprovalInput, now: Date): 
   for (const held of current) {
     const jar = await getJarById(q, held.jar_id);
     const state = jar ? approvalState(held, jar) : ({ live: false, reason: "coin_changed" } as const);
-    if (!state.live) {
-      await q.query("update x_approvals set lapsed_at = $3, lapse_reason = $4 where jar_id = $1 and approved_at = $2 and lapsed_at is null", [held.jar_id, held.approved_at, now, state.reason]);
+    // The handle was just read fresh: an approval by a former official account no longer holds.
+    const reason = !state.live ? state.reason : !sameHandle(held.official_handle, a.officialHandle) ? "handle_changed" : null;
+    if (reason) {
+      await q.query("update x_approvals set lapsed_at = $3, lapse_reason = $4 where jar_id = $1 and approved_at = $2 and lapsed_at is null", [held.jar_id, held.approved_at, now, reason]);
       continue;
     }
     if (held.x_user_id !== a.xUserId) return "taken";
@@ -110,6 +123,8 @@ export async function saveApproval(q: Queryable, a: XApprovalInput, now: Date): 
 export interface XApprovals {
   /** The live approval of this jar, if any. */
   live(row: JarRow): Promise<{ handle: string } | null>;
+  /** live() for many jars in one query (a list of jars). */
+  liveForJars(rows: JarRow[]): Promise<Map<string, { handle: string } | null>>;
   /** The approval of this jar (live or not) and its state, for the jar page. */
   stateFor(row: JarRow): Promise<{ approval: XApprovalRow; state: ReturnType<typeof approvalState> } | null>;
   /** The jar the coin's X owner approved, if that approval is live. */
@@ -156,12 +171,23 @@ export function createXApprovals(deps: { db: Db; officialX: OfficialXService; no
     async live(row) {
       if (!deps.enabled) return null;
       const a = await approvalFor(db, row.id);
-      return a && approvalState(a, row).live ? { handle: a.official_handle } : null;
+      return a && approvalState(a, row, now()).live ? { handle: a.official_handle } : null;
+    },
+    async liveForJars(rows) {
+      const out = new Map<string, { handle: string } | null>(rows.map((r) => [String(r.id), null]));
+      if (!deps.enabled || !rows.length) return out;
+      const { rows: found } = await db.query<XApprovalRow>("select * from x_approvals where jar_id = any($1::bigint[])", [rows.map((r) => r.id)]);
+      const t = now();
+      for (const a of found) {
+        const row = rows.find((r) => String(r.id) === String(a.jar_id));
+        if (row && approvalState(a, row, t).live) out.set(String(row.id), { handle: a.official_handle });
+      }
+      return out;
     },
     async stateFor(row) {
       if (!deps.enabled) return null;
       const a = await approvalFor(db, row.id);
-      return a ? { approval: a, state: approvalState(a, row) } : null;
+      return a ? { approval: a, state: approvalState(a, row, now()) } : null;
     },
     async liveJarForCoin(chain, token) {
       if (!deps.enabled) return null;
@@ -169,7 +195,7 @@ export function createXApprovals(deps: { db: Db; officialX: OfficialXService; no
       const a = rows[0];
       if (!a) return null;
       const row = await getJarById(db, a.jar_id);
-      return row && approvalState(a, row).live ? String(a.jar_id) : null;
+      return row && approvalState(a, row, now()).live ? String(a.jar_id) : null;
     },
     async recheckDue(limit = 20) {
       if (!deps.enabled) return 0;

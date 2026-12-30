@@ -1,0 +1,157 @@
+/**
+ * The wallet libraries, loaded on demand (store.ts). They run in their own React root that
+ * draws nothing: it only reports the wallet state to the page and takes its requests, so the
+ * page is not rebuilt when this arrives.
+ */
+import "../polyfills";
+import { WalletReadyState } from "@solana/wallet-adapter-base";
+import { ConnectionProvider, useConnection, useWallet, WalletProvider } from "@solana/wallet-adapter-react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { useAccount, useConnectors, WagmiProvider } from "wagmi";
+import { connect, disconnect, reconnect, signMessage } from "wagmi/actions";
+import { rpcFor } from "../config";
+import { queryClient } from "../queryClient";
+import * as burn from "../send/burn";
+import { friendlyError } from "../send/errors";
+import * as evmSend from "../send/evm";
+import * as solanaSend from "../send/solana";
+import { setWallets, type WalletApi } from "./store";
+import { CONNECT_TIMEOUT_MS, ConnectTimeout, DISCONNECT_TIMEOUT_MS, noAnswerEvm, noAnswerSolana, QR_TIMEOUT_MS, signWithin, withTimeout } from "./timeout";
+import { reconnectable, wagmiConfig } from "./wagmi";
+
+let evmPending = false;
+
+async function connectEvm(uid: string) {
+  const connector = wagmiConfig.connectors.find((c) => c.uid === uid);
+  if (!connector || evmPending) return;
+  evmPending = true;
+  setWallets({ evm: { connecting: true, error: null } });
+  const name = connector.id === "injected" ? undefined : connector.name;
+  try {
+    await withTimeout(connect(wagmiConfig, { connector }), connector.id === "walletConnect" ? QR_TIMEOUT_MS : CONNECT_TIMEOUT_MS);
+  } catch (e) {
+    // A refusal in the wallet needs no message. A request it is still holding does.
+    const code = (e as { code?: number; cause?: { code?: number } }).code ?? (e as { cause?: { code?: number } }).cause?.code;
+    if (e instanceof ConnectTimeout) setWallets({ evm: { error: noAnswerEvm(name) } });
+    else if (code === -32002) setWallets({ evm: { error: "Your wallet already has a request open. Open the wallet, finish or close it, and try again." } });
+  } finally {
+    evmPending = false;
+    setWallets({ evm: { connecting: false } });
+  }
+}
+
+function EvmState() {
+  const account = useAccount();
+  const connectors = useConnectors();
+  useEffect(() => {
+    setWallets({
+      evm: {
+        address: account.address,
+        isConnected: account.isConnected,
+        chainId: account.chainId,
+        connectors: connectors.map((c) => ({ uid: c.uid, id: c.id, name: c.name, type: c.type, icon: c.icon })),
+        ...(account.isConnected ? { error: null } : {}),
+      },
+    });
+  }, [account.address, account.isConnected, account.chainId, connectors]);
+  return null;
+}
+
+/** `reset` rebuilds the Solana provider: the only way to drop a connect that never settles. */
+function SolanaState({ reset }: { reset: () => void }) {
+  const sol = useWallet();
+  const { connection } = useConnection();
+  const latest = useRef(sol);
+  latest.current = sol;
+  // Choosing a wallet only selects it; connect once the adapter has it.
+  const [wanted, setWanted] = useState<{ name: string } | null>(null);
+  const [attempting, setAttempting] = useState(false);
+
+  useEffect(() => {
+    if (!wanted || sol.wallet?.adapter.name !== wanted.name || sol.connected || sol.connecting) return;
+    const name = wanted.name;
+    setWanted(null);
+    setAttempting(true);
+    withTimeout(sol.connect(), CONNECT_TIMEOUT_MS)
+      .catch((e) => {
+        if (!(e instanceof ConnectTimeout)) return setWallets({ solana: { error: friendlyError(e) } });
+        setWallets({ solana: { error: noAnswerSolana(name) } });
+        // Not awaited: a wallet that does not answer a connect may not answer this either.
+        latest.current.disconnect().catch(() => {});
+        latest.current.select(null);
+        reset();
+      })
+      .finally(() => setAttempting(false));
+  }, [wanted, sol, reset]);
+
+  const address = sol.connected ? sol.publicKey?.toBase58() : undefined;
+  const connecting = attempting || sol.connecting;
+  useEffect(() => {
+    setWallets({
+      solana: {
+        address,
+        connected: sol.connected,
+        connecting,
+        wallets: sol.wallets
+          .filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable)
+          .map((w) => ({ name: w.adapter.name, icon: w.adapter.icon })),
+        ...(sol.connected ? { error: null } : {}),
+      },
+    });
+  }, [address, sol.connected, connecting, sol.wallets]);
+
+  useEffect(() => {
+    const api: WalletApi = {
+      connectEvm: (uid) => void connectEvm(uid),
+      disconnectEvm: () => void disconnect(wagmiConfig).catch(() => {}),
+      signEvm: (message, account) => signWithin(signMessage(wagmiConfig, { message, account })),
+      connectSolana: (name) => {
+        setWallets({ solana: { error: null } });
+        latest.current.select(name as Parameters<typeof sol.select>[0]);
+        setWanted({ name });
+      },
+      disconnectSolana: () =>
+        void withTimeout(latest.current.disconnect(), DISCONNECT_TIMEOUT_MS).catch(() => {
+          latest.current.select(null);
+          reset();
+        }),
+      signSolana: async (message) => {
+        const sign = latest.current.signMessage;
+        if (!sign) throw new Error("This Solana wallet cannot sign messages. Try Phantom, Solflare or Backpack.");
+        return signWithin(sign(message));
+      },
+      solanaWallet: () => latest.current,
+      connection,
+      send: { ...evmSend, ...solanaSend, ...burn },
+    };
+    setWallets({ api, status: "ready" });
+  }, [connection, reset]);
+  return null;
+}
+
+function Stack() {
+  const [generation, setGeneration] = useState(0);
+  const reset = useRef(() => setGeneration((g) => g + 1)).current;
+  useEffect(() => {
+    void reconnect(wagmiConfig, { connectors: reconnectable() });
+  }, []);
+  return (
+    <WagmiProvider config={wagmiConfig} reconnectOnMount={false}>
+      <QueryClientProvider client={queryClient}>
+        <EvmState />
+        <ConnectionProvider endpoint={rpcFor("solana")}>
+          {/* Empty list: Phantom, Solflare, Backpack and others register themselves (Wallet Standard). */}
+          <WalletProvider key={generation} wallets={[]} autoConnect={false}>
+            <SolanaState reset={reset} />
+          </WalletProvider>
+        </ConnectionProvider>
+      </QueryClientProvider>
+    </WagmiProvider>
+  );
+}
+
+export function start() {
+  createRoot(document.createElement("div")).render(<Stack />);
+}

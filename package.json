@@ -7,7 +7,7 @@
     "apps/*"
   ],
   "scripts": {
-    "test": "npm run test -w @tipjar/core && npm run test -w @tipjar/api",
+    "test": "npm run test -w @tipjar/core && npm run test -w @tipjar/api && npm run test -w @tipjar/web",
     "test:local": "npm run test:local -w @tipjar/core && npm run test:local -w @tipjar/api",
     "test:fork": "npm run test:fork -w @tipjar/core",
     "verify:assets": "npm run verify:assets -w @tipjar/core",

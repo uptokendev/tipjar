@@ -2,21 +2,18 @@
  * The jars a connected wallet receives beers on. Looking needs no signature: a jar's
  * wallets are public. Changing a jar still does.
  */
-import { useWallet } from "@solana/wallet-adapter-react";
 import { useQueries } from "@tanstack/react-query";
-import { useState } from "react";
-import { useAccount, useDisconnect } from "wagmi";
+import { useEffect } from "react";
 import { getWalletJars, type PublicJar } from "../api";
 import { JarLogo } from "../components/JarLogo";
 import { EvmWalletButtons, SolanaWalletButtons } from "../components/WalletButtons";
+import { loadWallets, useWallets } from "../wallet/store";
 
 export function MyJars() {
-  const evm = useAccount();
-  const { disconnect: evmDisconnect } = useDisconnect();
-  const sol = useWallet();
-  const [error, setError] = useState<string | null>(null);
+  const { api, evm, solana } = useWallets();
+  useEffect(loadWallets, []);
   const evmAddress = evm.isConnected ? evm.address : undefined;
-  const solAddress = sol.connected ? sol.publicKey?.toBase58() : undefined;
+  const solAddress = solana.address;
   const addresses = [evmAddress, solAddress].filter((a): a is `0x${string}` | string => !!a);
   const lookups = useQueries({
     queries: addresses.map((address) => ({ queryKey: ["wallet-jars", address], queryFn: () => getWalletJars(address), retry: 1 })),
@@ -50,9 +47,8 @@ export function MyJars() {
       <div className="card shadow">
         <h1>My jars</h1>
         <p className="muted">Connect a wallet to see the jars that pay it.</p>
-        {wallet("EVM wallet", evmAddress, () => evmDisconnect(), <EvmWalletButtons />)}
-        {wallet("Solana wallet", solAddress, () => void sol.disconnect(), <SolanaWalletButtons onError={setError} />)}
-        {error && <div className="hint error">{error}</div>}
+        {wallet("EVM wallet", evmAddress, () => api?.disconnectEvm(), <EvmWalletButtons />)}
+        {wallet("Solana wallet", solAddress, () => api?.disconnectSolana(), <SolanaWalletButtons />)}
       </div>
 
       {addresses.length > 0 && (

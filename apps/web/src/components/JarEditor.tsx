@@ -22,13 +22,12 @@ import {
   type ProofKind,
   walletsIntent,
 } from "@tipjar/core";
-import { useWallet } from "@solana/wallet-adapter-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAccount, useDisconnect, useSignMessage } from "wagmi";
 import { useQuery } from "@tanstack/react-query";
 import { checkSlug, createChallenge, createJar, getTokenInfo, LOGO_MAX_BYTES, updateJar, uploadLogo, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
+import { loadWallets, useWallets } from "../wallet/store";
 import { Beer } from "./Beer";
 import { ShareJar } from "./ShareJar";
 import { TipMessages } from "./TipMessages";
@@ -102,10 +101,8 @@ export function JarEditor(props: Props) {
     return () => clearTimeout(t);
   }, [slug, props.mode]);
 
-  const evm = useAccount();
-  const { disconnect: evmDisconnect } = useDisconnect();
-  const { signMessageAsync } = useSignMessage();
-  const sol = useWallet();
+  const { api, evm, solana } = useWallets();
+  useEffect(loadWallets, []);
   const currentWallets = useMemo(() => {
     const out = new Set<string>();
     if (initial?.wallets.evm) out.add(key("evm", initial.wallets.evm.address));
@@ -165,17 +162,17 @@ export function JarEditor(props: Props) {
     setBusy(`sign-${kind}-${address}`);
     try {
       if (kind === "evm" && evm.address !== address) throw new Error(`Switch your wallet to ${short(address)} to sign`);
-      if (kind === "solana" && sol.publicKey?.toBase58() !== address) throw new Error(`Switch your Solana wallet to ${short(address)} to sign`);
+      if (kind === "solana" && solana.address !== address) throw new Error(`Switch your Solana wallet to ${short(address)} to sign`);
       if (!hasWallet) throw new Error("Add a receiving wallet first");
+      if (!api) throw new Error("Connect a wallet first");
       if (burnOn && !burn) throw new Error(burnError ?? "Fix the Buy & burn token first");
       if (coinInput && !coin) throw new Error(coinError ?? "Fix the coin first");
       const ch = await createChallenge({ kind, address, action: props.mode, slug, wallets: newWallets, burn, coin, evmChainId: evm.chainId });
       let signature: string;
       if (kind === "evm") {
-        signature = await signMessageAsync({ message: ch.message, account: address as `0x${string}` });
+        signature = await api.signEvm(ch.message, address as `0x${string}`);
       } else {
-        if (!sol.signMessage) throw new Error("This Solana wallet cannot sign messages. Try Phantom, Solflare or Backpack.");
-        signature = toBase64(await sol.signMessage(new TextEncoder().encode(ch.message)));
+        signature = toBase64(await api.signSolana(new TextEncoder().encode(ch.message)));
       }
       setProofs((ps) => [...ps.filter((p) => !(p.kind === kind && p.address === address)), { kind, address, slug, intent: intentNow, nonce: ch.nonce, signature }]);
     } catch (e) {
@@ -267,15 +264,18 @@ export function JarEditor(props: Props) {
   }
 
   const evmConnected = evm.isConnected && evm.address;
-  const solConnected = sol.connected && sol.publicKey;
+  const solConnected = solana.connected && solana.address;
   const needOwnerSig = props.mode === "edit" && !proofs.some((p) => valid(p) && currentWallets.has(key(p.kind, p.address)));
+  // A wallet is connected, but none of the ones that may approve a change.
+  const connectedNow = [...(evm.address ? [key("evm", evm.address)] : []), ...(solana.address ? [key("solana", solana.address)] : [])];
+  const wrongAccount = connectedNow.length > 0 && !connectedNow.some((k) => currentWallets.has(k));
   const staleSignature = proofs.length > 0 && proofs.some((p) => !valid(p));
 
   const walletStatus = (kind: ProofKind, address: string, forApproval = false) => {
     const proven = proofFor(kind, address);
     const isCurrent = currentWallets.has(key(kind, address));
     if (proven) return <span className="ok">Signed</span>;
-    const connectedAs = kind === "evm" ? evm.address : sol.publicKey?.toBase58();
+    const connectedAs = kind === "evm" ? evm.address : solana.address;
     // Wallets already on the jar sign in the "Approve the change" box, not here.
     if (props.mode === "edit" && isCurrent && !forApproval) return <span className="muted small">On the jar now</span>;
     if (!hasWallet) return <span className="muted small">Add a receiving wallet first</span>;
@@ -409,7 +409,7 @@ export function JarEditor(props: Props) {
             <button className="button secondary" onClick={() => setEvmWallet({ address: evm.address!, chains: [...EVM_CHAIN_KEYS] })}>
               Use {short(evm.address!)}
             </button>
-            <button className="link" onClick={() => evmDisconnect()}>
+            <button className="link" onClick={() => api?.disconnectEvm()}>
               Use another wallet
             </button>
           </div>
@@ -419,7 +419,7 @@ export function JarEditor(props: Props) {
         {evmWallet && evmConnected && evm.address !== evmWallet.address && !proofFor("evm", evmWallet.address) && (
           <div className="hint">
             Connected: {short(evm.address!)}.{" "}
-            <button className="link" onClick={() => evmDisconnect()}>
+            <button className="link" onClick={() => api?.disconnectEvm()}>
               Disconnect
             </button>
           </div>
@@ -438,15 +438,15 @@ export function JarEditor(props: Props) {
           </div>
         ) : solConnected ? (
           <div className="chips">
-            <button className="button secondary" onClick={() => setSolWallet({ address: sol.publicKey!.toBase58() })}>
-              Use {short(sol.publicKey!.toBase58())}
+            <button className="button secondary" onClick={() => setSolWallet({ address: solana.address! })}>
+              Use {short(solana.address!)}
             </button>
-            <button className="link" onClick={() => sol.disconnect()}>
+            <button className="link" onClick={() => api?.disconnectSolana()}>
               Use another wallet
             </button>
           </div>
         ) : (
-          <SolanaWalletButtons onError={setError} />
+          <SolanaWalletButtons />
         )}
 
         {staleSignature && <div className="hint">You changed the wallets or the coin after signing. Sign again: the message names them.</div>}
@@ -550,7 +550,13 @@ export function JarEditor(props: Props) {
               </div>
             </div>
           )}
-          {needOwnerSig && <div className="hint">Connect one of these wallets in your wallet app to sign.</div>}
+          {needOwnerSig && (
+            <div className="hint">
+              {wrongAccount
+                ? "To approve, switch your wallet to one of these accounts. Your other signatures stay as long as you do not reload this page."
+                : "Connect one of these wallets in your wallet app to sign."}
+            </div>
+          )}
         </div>
       )}
 

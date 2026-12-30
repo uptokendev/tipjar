@@ -1,7 +1,8 @@
 import { buildEvmTip, formatUnits, type Asset, type EvmChainKey } from "@tipjar/core";
 import { erc20Abi, type Hex } from "viem";
 import { getAccount, getPublicClient, sendTransaction, switchChain, waitForTransactionReceipt } from "wagmi/actions";
-import { NETWORK, wagmiConfig } from "../config";
+import { NETWORK } from "../config";
+import { wagmiConfig } from "../wallet/wagmi";
 import { TipCheckError } from "./errors";
 
 export type SendStatus = "checking" | "wallet" | "confirming";

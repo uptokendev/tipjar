@@ -20,20 +20,19 @@ import {
   type EvmChainKey,
   type Jar,
 } from "@tipjar/core";
-import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAccount, useConnect, useDisconnect } from "wagmi";
 import { claimTip, getTipStatus, type TipStatus } from "../api";
 import { NETWORK } from "../config";
 import { usePrices } from "../hooks/usePrices";
 import { friendlyError } from "../send/errors";
-import { sendEvmTip, type SendStatus } from "../send/evm";
-import { sendSolanaTip } from "../send/solana";
+import type { SendStatus } from "../send/evm";
+import { intervalWhileVisible } from "../visible";
+import { useWallets } from "../wallet/store";
 import { Beer, PRESET_MUGS } from "./Beer";
 import { HostBeer } from "./HostBeer";
 import { aDollars, dollars } from "./TipFeed";
+import { EvmWalletButtons, SolanaWalletButtons } from "./WalletButtons";
 
 /** Default chain: the cheapest network fee first. */
 const CHEAP_ORDER: ChainKey[] = ["base", "arbitrum", "solana", "bnb", "robinhood", "ethereum"];
@@ -78,9 +77,9 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
     if (phase.kind !== "done" || !recordable || !claimed.current) return;
     if (recordStatus && recordStatus !== "pending" && recordStatus !== "unknown") return;
     let tries = 0;
-    const timer = setInterval(() => {
+    const stop = intervalWhileVisible(() => {
       const cur = claimed.current;
-      if (++tries > 30 || !cur) return clearInterval(timer);
+      if (++tries > 30 || !cur) return stop();
       getTipStatus(jar.slug, cur.chain, cur.tx)
         .then((r) => {
           setRecord({ status: r.status, reason: r.reason });
@@ -91,7 +90,7 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
           if (e?.status === 404) claimTip({ slug: jar.slug, chain: cur.chain, tx: cur.tx, name: cur.name, message: cur.message }).catch(() => {});
         });
     }, 4000);
-    return () => clearInterval(timer);
+    return stop;
   }, [phase.kind, recordStatus, recordable, jar.slug, queryClient]);
 
   const { priceOf, error: priceError } = usePrices(chains);
@@ -134,25 +133,13 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
   }
 
   // Wallets.
-  const evm = useAccount();
-  const { connectors, connect, isPending: evmConnecting } = useConnect();
-  const { disconnect: evmDisconnect } = useDisconnect();
-  const sol = useWallet();
-  const { connection } = useConnection();
-  const [solWanted, setSolWanted] = useState(false);
-  useEffect(() => {
-    if (solWanted && sol.wallet && !sol.connected && !sol.connecting) {
-      sol.connect().catch((e) => setPhase({ kind: "error", message: friendlyError(e) }));
-      setSolWanted(false);
-    }
-  }, [solWanted, sol]);
-
-  const connected = kind === "evm" ? evm.isConnected : sol.connected;
-  const fromAddress = kind === "evm" ? evm.address : sol.publicKey?.toBase58();
+  const { api, evm, solana } = useWallets();
+  const connected = kind === "evm" ? evm.isConnected : solana.connected;
+  const fromAddress = kind === "evm" ? evm.address : solana.address;
   const busy = phase.kind === "busy";
 
   async function send() {
-    if (!units || cents === null || textError) return;
+    if (!api || !units || cents === null || textError) return;
     setPhase({ kind: "busy", status: "checking" });
     setRecord(null);
     claimed.current = null;
@@ -174,8 +161,8 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
       };
       const tx =
         kind === "evm"
-          ? await sendEvmTip({ chain: chain as EvmChainKey, asset, recipient, amount: units, onStatus, onSent })
-          : await sendSolanaTip({ connection, wallet: sol, asset, recipient, amount: units, onStatus, onSent });
+          ? await api.send.sendEvmTip({ chain: chain as EvmChainKey, asset, recipient, amount: units, onStatus, onSent })
+          : await api.send.sendSolanaTip({ connection: api.connection, wallet: api.solanaWallet(), asset, recipient, amount: units, onStatus, onSent });
       setPhase({ kind: "done", tx, cents, symbol: asset.symbol, chain });
     } catch (e) {
       setPhase({ kind: "error", message: friendlyError(e) });
@@ -216,12 +203,6 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
       </div>
     );
   }
-
-  // Wallets that announce themselves (EIP-6963) replace the generic "Injected" entry.
-  const announced = connectors.some((c) => c.type === "injected" && c.id !== "injected");
-  const hasInjected = typeof window !== "undefined" && "ethereum" in window;
-  const evmConnectors = connectors.filter((c) => !(c.id === "injected" && (announced || !hasInjected)));
-  const solWallets = sol.wallets.filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable);
 
   return (
     <div className="buy-form">
@@ -314,23 +295,11 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
           <div className="connect-title">
             Connect a {kind === "evm" ? "wallet" : "Solana wallet"} to buy {jar.name} {cents !== null && !amountError ? aDollars(cents) : "a"} beer
           </div>
-          <div className="chips">
-            {kind === "evm"
-              ? evmConnectors.map((c) => (
-                  <button key={c.uid} className="button secondary" disabled={evmConnecting} onClick={() => connect({ connector: c })}>
-                    {c.icon && <img src={c.icon} alt="" className="wallet-icon" />}
-                    {c.id === "injected" ? "Browser wallet" : c.name}
-                  </button>
-                ))
-              : solWallets.map((w) => (
-                  <button key={w.adapter.name} className="button secondary" disabled={sol.connecting} onClick={() => { sol.select(w.adapter.name); setSolWanted(true); }}>
-                    {w.adapter.icon && <img src={w.adapter.icon} alt="" className="wallet-icon" />}
-                    {w.adapter.name}
-                  </button>
-                ))}
-          </div>
-          {kind === "solana" && solWallets.length === 0 && <div className="hint">No Solana wallet found in this browser. Install Phantom, Solflare or Backpack.</div>}
-          {kind === "evm" && evmConnectors.length === 0 && <div className="hint">No wallet found in this browser. Install MetaMask, Rabby or another EVM wallet.</div>}
+          {kind === "evm" ? (
+            <EvmWalletButtons none="No wallet found in this browser. Install MetaMask, Rabby or another EVM wallet." />
+          ) : (
+            <SolanaWalletButtons none="No Solana wallet found in this browser. Install Phantom, Solflare or Backpack." />
+          )}
         </div>
       ) : (
         <>
@@ -345,7 +314,7 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
           </button>
           <div className="hint">
             From <span className="mono">{fromAddress ? short(fromAddress) : ""}</span>{" "}
-            <button className="link" disabled={busy} onClick={() => (kind === "evm" ? evmDisconnect() : sol.disconnect())}>
+            <button className="link" disabled={busy} onClick={() => (kind === "evm" ? api?.disconnectEvm() : api?.disconnectSolana())}>
               Disconnect
             </button>
           </div>

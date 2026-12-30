@@ -1,8 +1,6 @@
 import { CHAINS, EVM_CHAIN_KEYS, SLUG_RE, networkInfo, rpcUrl, type ChainKey, type Network } from "@tipjar/core";
 import { defineChain, type Chain } from "viem";
-import { createConfig, http, type Config } from "wagmi";
 import { API_URL } from "./api";
-import { injected, walletConnect } from "wagmi/connectors";
 
 export const NETWORK: Network = import.meta.env.VITE_NETWORK === "mainnet" ? "mainnet" : "testnet";
 
@@ -40,18 +38,6 @@ export const VIEM_CHAINS = Object.fromEntries(
     return [key, chain];
   }),
 ) as unknown as Record<(typeof EVM_CHAIN_KEYS)[number], Chain>;
-
-const wcProjectId = import.meta.env.VITE_WALLETCONNECT_PROJECT_ID as string | undefined;
-const chainList = EVM_CHAIN_KEYS.map((k) => VIEM_CHAINS[k]) as [Chain, ...Chain[]];
-
-export const wagmiConfig: Config = createConfig({
-  chains: chainList,
-  connectors: [
-    injected(),
-    ...(wcProjectId ? [walletConnect({ projectId: wcProjectId, showQrModal: true })] : []),
-  ],
-  transports: Object.fromEntries(chainList.map((c) => [c.id, http(c.rpcUrls.default.http[0])])),
-});
 
 export const REPO_URL = "https://github.com/uptokendev/tipjar";
 

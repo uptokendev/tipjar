@@ -9,6 +9,7 @@ import { compactUnits, dollars, TipFeed, useTips } from "../components/TipFeed";
 import { TipForm } from "../components/TipForm";
 import { JarLogo } from "../components/JarLogo";
 import { XApprovedPill, XCheck, XResultBanner } from "../components/XCheck";
+import { loadWallets } from "../wallet/store";
 
 const DAY = 86_400_000;
 
@@ -151,8 +152,9 @@ export function JarPage({
           </div>
         )}
         {/* A coin jar without Buy & burn has nothing to sell until its owner is confirmed. */}
+        {/* Picking an amount, a network or a tab is starting a beer: fetch the wallet code then. */}
         {(!ownerPending || jar.burn) && (
-          <div className={`card buy-card${tabs ? " has-tabs" : ""}`}>
+          <div className={`card buy-card${tabs ? " has-tabs" : ""}`} onClickCapture={loadWallets} onChangeCapture={loadWallets}>
             {tabs && (
               <div className="mode-switch">
                 <button type="button" aria-pressed={mode === "tip"} onClick={() => setMode("tip")}>

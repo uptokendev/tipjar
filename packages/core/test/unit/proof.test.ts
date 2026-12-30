@@ -1,6 +1,6 @@
 import { parseSiweMessage, validateSiweMessage } from "viem/siwe";
 import { describe, expect, it } from "vitest";
-import { buildProofMessage, isReservedSlug, slugify, walletsIntent, type ProofChallenge } from "../../src/index.js";
+import { buildProofMessage, isReservedSlug, proofStatement, slugify, walletsIntent, type ProofChallenge } from "../../src/index.js";
 
 const base: ProofChallenge = {
   kind: "evm",
@@ -21,7 +21,7 @@ describe("buildProofMessage", () => {
     const msg = buildProofMessage(base);
     const parsed = parseSiweMessage(msg);
     expect(parsed).toMatchObject({ domain: "buymeabeer.xyz", address: base.address, chainId: 8453, nonce: base.nonce, uri: "https://buymeabeer.xyz", version: "1" });
-    expect(parsed.statement).toContain('create the tip jar "my-project"');
+    expect(parsed.statement).toContain('create the tip jar my-project');
     expect(parsed.statement).toContain("Tips will go to: EVM 0xaf88d065e77c8cC2239327C5EDb3A432268e5831 on Ethereum, Base.");
     expect(validateSiweMessage({ message: parsed, domain: "buymeabeer.xyz", time: new Date("2026-12-28T15:05:00Z") })).toBe(true);
     expect(validateSiweMessage({ message: parsed, domain: "evil.example", time: new Date("2026-12-28T15:05:00Z") })).toBe(false);
@@ -34,7 +34,7 @@ describe("buildProofMessage", () => {
       "buymeabeer.xyz wants you to sign in with your Solana account:",
       "So11111111111111111111111111111111111111112",
       "",
-      'Prove you own this wallet to change the tip jar "my-project". Tips will go to: Solana So11111111111111111111111111111111111111112. This is free and sends no transaction.',
+      'Prove you own this wallet to change the tip jar my-project. Tips will go to: Solana So11111111111111111111111111111111111111112. This is free and sends no transaction.',
       "",
       "URI: https://buymeabeer.xyz",
       "Version: 1",
@@ -75,4 +75,30 @@ describe("slugs", () => {
     expect(isReservedSlug("API")).toBe(true);
     expect(isReservedSlug("my-project")).toBe(false);
   });
+});
+
+describe("proofStatement", () => {
+  // Phantom parses a sign-in message strictly and refuses to show it when the statement has a
+  // character outside the EIP-4361 / SIWS set (a double quote did that on 2026-12-30).
+  const SIWS_STATEMENT = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;= ]*$/;
+  const wallets = {
+    evm: { address: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", chains: ["ethereum", "base", "arbitrum", "bnb", "robinhood"] },
+    solana: { address: "So11111111111111111111111111111111111111112" },
+  } as ProofChallenge["wallets"];
+  const burn = { chain: "base", token: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", tipsOff: true } as const;
+  const coin = { chain: "solana", token: "So11111111111111111111111111111111111111112" } as const;
+
+  for (const network of ["mainnet", "testnet"] as const) {
+    it(`uses only characters a strict wallet accepts (${network})`, () => {
+      const statements = [
+        proofStatement("create", "my-project", { wallets, burn, coin }, network),
+        proofStatement("edit", "my-project", { wallets, burn, coin }, network),
+        proofStatement("edit", "my-project", { wallets }, network),
+        proofStatement("hide", "my-project", { tipId: "7" }, network),
+        proofStatement("show", "my-project", { tipId: "7" }, network),
+        proofStatement("remove", "my-project", { tipId: "7" }, network),
+      ];
+      for (const s of statements) expect(s).toMatch(SIWS_STATEMENT);
+    });
+  }
 });

@@ -95,13 +95,13 @@ export function proofStatement(action: ProofAction, slug: string, subject: { wal
     proofIntent(action, subject);
     const tip = `tip #${subject.tipId}`;
     const what = action === "hide" ? `hide the message of ${tip}` : action === "show" ? `show ${tip} in full again` : `remove ${tip} from the list and the total`;
-    return `Prove you own this wallet to ${what} on the tip jar "${slug}". ${free}`;
+    return `Prove you own this wallet to ${what} on the tip jar ${slug}. ${free}`;
   }
   const verb = action === "create" ? "create" : "change";
   if (!subject.wallets) throw new Error("wallets are required to create or change a jar");
   const burn = subject.burn ? ` ${describeBurn(subject.burn, network)}` : "";
   const coin = subject.coin ? ` This jar is for the coin: token ${subject.coin.token} on ${networkInfo(subject.coin.chain, network).name}.` : "";
-  return `Prove you own this wallet to ${verb} the tip jar "${slug}". Tips will go to: ${describeWallets(subject.wallets, network)}.${burn}${coin} ${free}`;
+  return `Prove you own this wallet to ${verb} the tip jar ${slug}. Tips will go to: ${describeWallets(subject.wallets, network)}.${burn}${coin} ${free}`;
 }
 
 export function buildProofMessage(c: ProofChallenge): string {

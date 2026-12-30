@@ -106,9 +106,14 @@ The jar page shows a warning for 7 days after:
 
 The edit page also has the verification file, the share tools and message moderation. With one
 signature from a jar wallet you can hide a message (the beer still counts) or remove a beer from
-the list and the total (for a transfer that was not a beer). Both can be undone. Hiding takes
-the name and message away. Removing takes the beer off the page, but the API still returns it,
-with its text, to anyone who asks with `include=removed`. Hide a message you do not want seen.
+the list and the total (for a transfer that was not a beer). Both can be undone.
+
+- **Hide:** the beer stays in the list and the total. Its name and message are not shown.
+- **Remove:** the beer leaves the list and the total. Its name and message are not shown anywhere
+  in the API. The rest of the record (sender, amount, transaction) is still public with
+  `include=removed`.
+- Removing does not un-hide. A hidden beer that is removed and put back stays hidden. Only
+  showing it brings the text back.
 
 ### Closing beers
 
@@ -217,33 +222,47 @@ link, a bare `@name` or two different accounts in one source name no account. Be
 and the jar page says why.
 
 If the metadata cannot be read, nothing opens. The DexScreener answer is not used in its place.
-The metadata file must be on `https`, `ipfs://` or `ar://` (read through ipfs.io and
-arweave.net), at most 64 KB, answered within 5 seconds.
+The metadata link must be `https`, `ipfs://` or `ar://` (`ar://` is read through arweave.net). Each read
+must answer within 5 seconds with at most 64 KB, from a public address.
+
+A file on IPFS (`ipfs://<cid>`, `https://<host>/ipfs/<cid>` or `https://<cid>.ipfs.<host>`) has
+fallbacks. An `https` link is read as written first. An `ipfs://` link starts at
+ipfs.filebase.io. If a read fails, the same CID and path are tried on the other gateways, in this
+order: ipfs.filebase.io, 4everland.io, gateway.pinata.cloud, ipfs.io. At most 3 reads and 12
+seconds in total. If none works, beers stay closed, and DexScreener is not used instead.
 
 **What the X account holder sees before signing in:** a confirm screen with the coin's network
 and address, the X account and where it was found, and every receiving wallet of the jar with
-its chains. It says: "If you are @name, these wallets will receive beers for this coin."
+its chains. It says: "If you are @name, these wallets will receive beers for this coin." It also
+says: "We keep your X username and X account number for this approval. Nothing is posted."
 
 > **Read the wallets.** Anyone can make a jar for your coin with their own wallets and send you
 > the link. If you approve it, their wallets receive the beers.
 
 **The sign-in:** X's own OAuth 2.0 screen (with PKCE) for the scopes `users.read tweet.read`.
 The server asks X once who signed in (`GET /2/users/me`), then revokes the token. It does not
-store the token and posts nothing. It stores the account's username and numeric ID. The
-sign-in must finish in the same browser within 10 minutes, works once, and counts only for the
+store the token and posts nothing. It stores and logs the account's username and numeric user
+ID. The sign-in must finish in the same browser within 10 minutes, works once, and counts only for the
 jar as the confirm screen showed it.
 
 **After approval:**
 
 - The jar shows **✓ Approved by @name on X**.
-- One jar per coin. Approving another jar moves the approval, and the first jar closes (unless
-  the owner registry names its wallet).
+- One jar per coin, held by one X account. The approval belongs to the account's numeric user ID,
+  not to its username.
+- While the approval is live, a sign-in by any other X account is refused, also one that now uses
+  the same username. The page says: "This coin's jar was already proven by another X account. If
+  that is wrong, the earlier account can approve this jar instead."
+- The same X account can move the approval to another jar of the coin. The earlier jar then
+  closes (unless the owner registry names its wallet).
 - The approval ends when a receiving address changes, when the coin or Buy and burn token is
-  added, removed or changed, or when the coin's official X account changes or is removed.
-  Ticking another EVM chain for the same key wallet does not end it.
+  added, removed or changed, when the coin's official X account changes or is removed, or when it
+  is moved. Ticking another EVM chain for the same key wallet does not end it.
 - The server reads the coin's X account again once a day. This makes no X API calls. A read that
   fails is retried hourly. After more than 3 days without a successful read, the approval ends.
-- The X account can approve again at any time.
+  A change of the coin's X account takes effect at that daily read.
+- Once an approval has ended, for any reason, whichever account is then the coin's official X
+  can approve.
 
 **Trust limits.** This check is only as strong as the public data behind it:
 
@@ -252,8 +271,8 @@ jar as the confirm screen showed it.
   does not check which.
 - DexScreener decides what a token profile says. Whoever gets a profile updated there, for
   example with a paid profile or a community takeover, decides which account is listed.
-- The match is by username. If the listed username is given up and someone else registers it,
-  that person can approve a jar.
+- The coin's data lists a username, not an account ID. If that username is given up and someone
+  else registers it, that person can approve a jar for the coin when no approval is live.
 
 ### Owner registry
 
@@ -456,7 +475,7 @@ Names and messages are **not signed**:
   transaction first in that window can attach their own text to it.
 - A project can pay itself from another wallet to raise its own total.
 
-The project can hide any name and message.
+The project can hide any name and message, or remove the beer from the list.
 
 ## Host your own
 
@@ -569,8 +588,9 @@ total under your provider plan.
 
 ### Health check
 
-`GET /api/health` returns `{"ok":true,"network":"mainnet"}`. The Docker image checks it every
-30 seconds.
+`GET /api/health` returns `{"ok":true,"network":"mainnet","xSignIn":false}`. `xSignIn` is `true`
+when `X_CLIENT_ID` is set. The jar editor mentions X sign-in only then. The Docker image checks
+this route every 30 seconds.
 
 ### Set up the X app
 
@@ -674,7 +694,7 @@ header from `WEB_ORIGINS`.
 
 | Method and path | Purpose | Limit |
 |---|---|---|
-| `GET /api/health` | status and network | none |
+| `GET /api/health` | `ok`, `network` and `xSignIn` | none |
 | `GET /api/jars/:slug` | one jar | read |
 | `GET /api/jars?token=<chain>:<address>` | jars for a coin, at most 20: the registry's owner first, then the X-approved jar, then newest | read |
 | `GET /api/slugs/:slug` | is this link name free | read |
@@ -732,20 +752,21 @@ claims in total and 200 per jar. When full, new claims get a "try again" answer.
 answers are read with `apps/api/src/safefetch.ts`: `https` on port 443, no login in the URL,
 every resolved address must be public (checked in the connection's own DNS lookup, so DNS
 rebinding does not get past it), at most 3 redirects and only within the same site (arweave.net
-may redirect to its subdomains), with size and time limits. `OWNER_REGISTRY_URL` and `RPC_*` are
+may redirect to its subdomains, and an IPFS gateway to the CID's subdomain on itself), with size
+and time limits. `OWNER_REGISTRY_URL` and `RPC_*` are
 set by the operator and are trusted.
 
-**Report a vulnerability** privately through a GitHub security advisory: the **Security** tab of
-[uptokendev/tipjar](https://github.com/uptokendev/tipjar/security), then **Report a
-vulnerability**. If that button is not there, open an issue asking for a private contact and
-leave the details out.
+**Report a vulnerability** privately: open the repo's **Security** tab and press
+[**Report a vulnerability**](https://github.com/uptokendev/tipjar/security/advisories/new). Do not
+open a public issue for security problems.
 
 ## License and contributing
 
 [MIT](LICENSE). The fonts in `apps/api/assets/fonts` are under the SIL Open Font License.
 
 Issues and pull requests are welcome on
-[github.com/uptokendev/tipjar](https://github.com/uptokendev/tipjar). Before opening a pull
+[github.com/uptokendev/tipjar](https://github.com/uptokendev/tipjar). Security problems go through
+the [private report](#security-model), not an issue. Before opening a pull
 request, run `npm run typecheck` and `npm test`. If you change the token list or a price feed,
 run `npm run verify:assets`. If you change how a transaction is built or read, run
 `npm run test:local`.

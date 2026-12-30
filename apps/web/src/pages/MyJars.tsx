@@ -9,20 +9,34 @@ import { JarLogo } from "../components/JarLogo";
 import { EvmWalletButtons, SolanaWalletButtons } from "../components/WalletButtons";
 import { loadWallets, useWallets } from "../wallet/store";
 
+/** One request each, so a wallet with many accounts stays inside the API's limit. */
+const MAX_ADDRESSES = 10;
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
 export function MyJars() {
   const { api, evm, solana } = useWallets();
   useEffect(loadWallets, []);
   const evmAddress = evm.isConnected ? evm.address : undefined;
   const solAddress = solana.address;
-  const addresses = [evmAddress, solAddress].filter((a): a is `0x${string}` | string => !!a);
+  // Every account the EVM wallet shares with this site, the active one first: the jar is
+  // often on another one than the account selected in the wallet.
+  const evmAccounts = evmAddress ? [...new Set([evmAddress, ...evm.addresses])] : [];
+  const addresses: string[] = [...evmAccounts, ...(solAddress ? [solAddress] : [])].slice(0, MAX_ADDRESSES);
   const lookups = useQueries({
-    queries: addresses.map((address) => ({ queryKey: ["wallet-jars", address], queryFn: () => getWalletJars(address), retry: 1 })),
+    queries: addresses.map((address) => ({ queryKey: ["wallet-jars", address], queryFn: () => getWalletJars(address), retry: false, staleTime: 60_000 })),
   });
   const loading = lookups.some((q) => q.isLoading);
   const failed = lookups.find((q) => q.error)?.error as Error | undefined;
-  // A jar with both wallets comes back twice. Newest first.
-  const bySlug = new Map<string, PublicJar>(lookups.flatMap((q) => q.data?.jars ?? []).map((j) => [j.slug, j]));
-  const jars = [...bySlug.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // A jar found by two wallets is listed once, with both. Newest first.
+  const bySlug = new Map<string, { jar: PublicJar; foundBy: string[] }>();
+  lookups.forEach((q, i) => {
+    for (const jar of q.data?.jars ?? []) {
+      const found = bySlug.get(jar.slug) ?? { jar, foundBy: [] };
+      found.foundBy.push(addresses[i]!);
+      bySlug.set(jar.slug, found);
+    }
+  });
+  const jars = [...bySlug.values()].sort((a, b) => b.jar.createdAt.localeCompare(a.jar.createdAt));
 
   const wallet = (label: string, address: string | undefined, disconnect: () => void, buttons: React.ReactNode) => (
     <>
@@ -58,7 +72,7 @@ export function MyJars() {
           {failed && <div className="hint error">{failed.message}</div>}
           {jars.length > 0 && (
             <ul className="jar-list">
-              {jars.map((jar) => (
+              {jars.map(({ jar, foundBy }) => (
                 <li key={jar.slug}>
                   <JarLogo jar={jar} />
                   <div className="jar-list-name">
@@ -66,6 +80,7 @@ export function MyJars() {
                     <a href={`/${jar.slug}`}>
                       {window.location.host}/{jar.slug}
                     </a>
+                    <span className="muted small">Found by {foundBy.map(short).join(" and ")}</span>
                   </div>
                   <div className="chips">
                     <a className="button" href={`/${jar.slug}/edit`}>
@@ -81,7 +96,22 @@ export function MyJars() {
           )}
           {!loading && !failed && jars.length === 0 && (
             <>
-              <p>No jars for this wallet yet</p>
+              <p>No jars for {addresses.map(short).join(" and ")}.</p>
+              <div className="chips">
+                {evmAddress && (
+                  <button type="button" className="button secondary" disabled={evm.connecting} onClick={() => api?.switchEvmAccount()}>
+                    {evm.connecting ? "Check your wallet…" : solAddress ? "Check another EVM account" : "Check another account"}
+                  </button>
+                )}
+                {solAddress && (
+                  <button type="button" className="button secondary" onClick={() => api?.reconnectSolana()}>
+                    {evmAddress ? "Check another Solana account" : "Check another account"}
+                  </button>
+                )}
+              </div>
+              {solAddress && <p className="muted small">{solana.name ?? "Your Solana wallet"} connects the account that is selected in it. Switch it there first, then check again.</p>}
+              {evm.error && <div className="hint error">{evm.error}</div>}
+              {solana.error && <div className="hint error">{solana.error}</div>}
               <a className="button amber" href="/new">
                 Make your own jar
               </a>

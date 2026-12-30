@@ -90,7 +90,7 @@ on one jar, once, for 10 minutes. If you change a wallet or a chain after signin
 
 ### My jars
 
-[buymeabeer.xyz/mine](https://buymeabeer.xyz/mine), or **My jars** at the top of the site. Connect
+[buymeabeer.xyz/mine](https://buymeabeer.xyz/mine), or **My jars** at the top of the site. **Connect wallet** at the top right works on every page. Connect
 an EVM wallet, a Solana wallet or both to see every jar that receives on that address, with links
 to its settings and share pages. At most 50 jars per address, newest first.
 
@@ -99,7 +99,10 @@ Changes still need a signature from one of the jar's wallets.
 
 ### Editing a jar
 
-Open `buymeabeer.xyz/<name>/edit`. Anyone can open the page. Saving needs:
+Open `buymeabeer.xyz/<name>/edit`. The page shows the form only after a connected wallet is one
+of the jar's wallets (for an EVM wallet, any account it shares with the site). This keeps the
+form away from passers-by. It is a gate in the page, not the protection: the server takes a
+change only with signatures. Saving needs:
 
 - a signature from **one** wallet that is on the jar now, and
 - a signature from every wallet being added.
@@ -178,6 +181,25 @@ How it stays current:
   matches drops the badge at once. A site that cannot be reached keeps the badge for up to 3
   days, with hourly retries.
 - **Check** reads a jar's files at most once per 30 seconds.
+
+### X badge for any jar
+
+A jar that names no coin can show **✓ @name on X** next to the website and GitHub badges. Put
+your X profile link (`x.com/yourname`) on the jar, then press **Prove with X** on the screen
+after creating it, or on its edit page, and sign in with that account. The confirm screen shows
+the jar's name, the account and every receiving wallet with its chains.
+
+**What it proves:** the holder of that X account signed in and approved this jar with these
+wallets.
+
+**What it does not prove:** that the account belongs to the project the jar is named after (read
+the handle), that the project is honest, or that it owns any coin. It opens nothing: coin jars
+never get this badge and keep their own [Prove with X](#prove-with-x) check.
+
+The badge ends when the jar's wallets, chains or X link change, when the jar gets a coin, when
+the account changes its username, or when the account could not be read for more than 3 days.
+The server reads it once a day with the app's Bearer Token. An ended badge does not come back by
+itself: sign in again. It needs `X_CLIENT_ID`, `X_CLIENT_SECRET` and `X_BEARER_TOKEN`.
 
 ## Coin jars
 
@@ -569,6 +591,7 @@ The server reads environment variables. It does not load a `.env` file by itself
 | `OWNER_REGISTRY_URL` | no | off | [Owner registry](#owner-registry) for coin jars |
 | `X_CLIENT_ID` | no | off | Turns on [Prove with X](#prove-with-x) |
 | `X_CLIENT_SECRET` | with `X_CLIENT_ID` | none | The server will not start with the ID and no secret |
+| `X_BEARER_TOKEN` | no | off | Turns on the [X badge for any jar](#x-badge-for-any-jar) (needs the two above) |
 | `WEB_DIST` | no (Docker sets it) | off | Folder of the built website. Set: the server serves the whole site |
 
 Website settings are fixed **when the image is built** (`--build-arg`). They end up in public
@@ -628,7 +651,8 @@ total under your provider plan.
 
 `GET /api/health` returns `{"ok":true,"network":"mainnet","xSignIn":false,"xCallback":null}`.
 When `X_CLIENT_ID` is set, `xSignIn` is `true` and `xCallback` is
-`<PUBLIC_URL>/api/x/callback`. The website uses these to decide whether to offer X sign-in. The
+`<PUBLIC_URL>/api/x/callback`. With `X_BEARER_TOKEN` set as well, the answer also has
+`"xLink":true`. The website uses these to decide whether to offer X sign-in. The
 Docker image checks this route every 30 seconds.
 
 ### Set up the X app
@@ -658,8 +682,12 @@ names of the screens below are X's and can change.
 
 You do not pick scopes in the console: the site asks for `users.read tweet.read` itself. A
 sign-in that X accepts reads one user (`GET /2/users/me`), also when the wrong account signed
-in. The daily recheck makes no X calls. Each instance makes at most 300 of these calls an hour.
-Without `X_CLIENT_ID` the X check is off.
+in. The daily recheck of coin jars makes no X calls. Each instance makes at most 300 of these
+calls an hour. Without `X_CLIENT_ID` the X check is off.
+
+For the [X badge for any jar](#x-badge-for-any-jar), also copy the app's **Bearer Token** (under
+**Keys and tokens**) into `X_BEARER_TOKEN`. It adds one `GET /2/users/:id` call a day for every
+jar that has the badge, which X bills like any other read.
 
 ## For developers
 

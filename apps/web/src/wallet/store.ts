@@ -21,7 +21,8 @@ export interface WalletApi {
   disconnectSolana(): void;
   /** Disconnects and connects the same wallet again: it gives the account now selected in it. */
   reconnectSolana(): void;
-  signSolana(message: Uint8Array): Promise<Uint8Array>;
+  /** Signs with the connected Solana account, and refuses when it is no longer `expected`. */
+  signSolana(message: Uint8Array, expected: string): Promise<Uint8Array>;
   /** The connected Solana wallet, as the send functions take it. */
   solanaWallet(): Pick<WalletContextState, "publicKey" | "sendTransaction">;
   connection: Connection;

@@ -51,7 +51,7 @@ export async function sendEvmTip(args: {
   }
 
   onStatus("wallet");
-  const hash = await sendTransaction(wagmiConfig, { chainId: tx.chainId, to: tx.to, value: tx.value, data, gas: (gas * 12n) / 10n });
+  const hash = await sendTransaction(wagmiConfig, { account: account.address, chainId: tx.chainId, to: tx.to, value: tx.value, data, gas: (gas * 12n) / 10n });
   args.onSent?.(hash);
   onStatus("confirming");
   const receipt = await waitForTransactionReceipt(wagmiConfig, {

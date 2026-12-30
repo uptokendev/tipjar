@@ -22,6 +22,8 @@ import { setWallets, type WalletApi } from "./store";
 import { CONNECT_TIMEOUT_MS, ConnectTimeout, DISCONNECT_TIMEOUT_MS, noAnswerEvm, noAnswerSolana, QR_TIMEOUT_MS, SIGN_TIMEOUT_MS, signWithin, withTimeout } from "./timeout";
 import { reconnectable, wagmiConfig } from "./wagmi";
 
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
 let evmPending = false;
 
 async function connectEvm(uid: string) {
@@ -170,7 +172,10 @@ function SolanaState({ reset }: { reset: () => void }) {
           });
         });
       },
-      signSolana: async (message) => {
+      signSolana: async (message, expected) => {
+        // The account may have changed in the wallet while the message was being fetched.
+        const now = latest.current.publicKey?.toBase58();
+        if (now !== expected) throw new Error(`Your Solana wallet is now on ${now ? short(now) : "no account"}. Switch it back to ${short(expected)} and sign again.`);
         const sign = latest.current.signMessage;
         if (!sign) throw new Error("This Solana wallet cannot sign messages. Try Phantom, Solflare or Backpack.");
         return signWithin(sign(message));
@@ -209,5 +214,11 @@ function Stack() {
 }
 
 export function start() {
-  createRoot(document.createElement("div")).render(<Stack />);
+  // A crash inside the wallet code must not leave the buttons on "Loading wallets…" for good.
+  createRoot(document.createElement("div"), {
+    onUncaughtError: (error) => {
+      console.error("wallet code", error);
+      setWallets({ status: "failed" });
+    },
+  }).render(<Stack />);
 }

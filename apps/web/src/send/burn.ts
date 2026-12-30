@@ -58,7 +58,7 @@ export async function sendEvmBurn(args: {
   }
 
   onStatus("wallet");
-  const hash = await sendTransaction(wagmiConfig, { chainId, ...quote.tx, gas: (gas * 13n) / 10n });
+  const hash = await sendTransaction(wagmiConfig, { account: account.address, chainId, ...quote.tx, gas: (gas * 13n) / 10n });
   args.onSent?.(hash);
   onStatus("confirming");
   const receipt = await waitForTransactionReceipt(wagmiConfig, {

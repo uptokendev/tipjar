@@ -25,7 +25,9 @@ export function TipMessages({ jar }: { jar: PublicJar }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const evmSigner = jar.wallets.evm && evm.address === jar.wallets.evm.address ? evm.address : null;
+  // Any account the wallet shares with the site can sign (signEvm names it), not only the active one.
+  const jarEvm = jar.wallets.evm?.address.toLowerCase();
+  const evmSigner = jar.wallets.evm && [evm.address, ...evm.addresses].some((a) => a?.toLowerCase() === jarEvm) ? jar.wallets.evm.address : null;
   const solSigner = jar.wallets.solana && solana.address === jar.wallets.solana.address ? jar.wallets.solana.address : null;
 
   const tips = q.data?.pages.flatMap((p) => p.tips) ?? [];
@@ -43,7 +45,7 @@ export function TipMessages({ jar }: { jar: PublicJar }) {
       let signature: string;
       if (kind === "evm") signature = await api.signEvm(ch.message, address as `0x${string}`);
       else {
-        signature = toBase64(await api.signSolana(new TextEncoder().encode(ch.message)));
+        signature = toBase64(await api.signSolana(new TextEncoder().encode(ch.message), address));
       }
       await setTipState(jar.slug, tipId, state, { nonce: ch.nonce, signature });
       await Promise.all([q.refetch(), queryClient.invalidateQueries({ queryKey: ["tips", jar.slug] })]);

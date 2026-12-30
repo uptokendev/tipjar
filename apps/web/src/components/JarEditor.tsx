@@ -190,7 +190,7 @@ export function JarEditor(props: Props) {
       if (kind === "evm") {
         signature = await api.signEvm(ch.message, address as `0x${string}`);
       } else {
-        signature = toBase64(await api.signSolana(new TextEncoder().encode(ch.message)));
+        signature = toBase64(await api.signSolana(new TextEncoder().encode(ch.message), address));
       }
       setProofs((ps) => [...ps.filter((p) => !(p.kind === kind && p.address === address)), { kind, address, slug, intent: intentNow, nonce: ch.nonce, signature, until }]);
     } catch (e) {

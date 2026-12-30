@@ -10,6 +10,7 @@ import { createBurnValue, createTokenInfo } from "./tokens.js";
 import { serveWeb } from "./web.js";
 import { createOwnerRegistry, dbOwnerStore } from "./owners.js";
 import { createShare } from "./share.js";
+import { deleteUnusedLogos } from "./store.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is not set");
@@ -55,7 +56,7 @@ const tips = createTipService({
   network: config.network,
   now: () => new Date(),
 });
-const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl });
+const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins });
 const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share });
 // Claims whose tab was closed before the chain confirmed them.
 let rechecking = false;
@@ -77,6 +78,10 @@ const reverify = setInterval(() => {
     .catch((e) => console.error("verification recheck", e))
     .finally(() => (verifying = false));
 }, 60_000);
+// Uploaded logos no jar uses, after a day.
+const logoCleanup = setInterval(() => {
+  deleteUnusedLogos(db, new Date()).catch((e) => console.error("logo cleanup", e));
+}, 60 * 60_000);
 // WEB_DIST: the built web app (apps/web/dist). Set, the API serves the whole site from one origin.
 if (process.env.WEB_DIST) {
   await serveWeb(app, process.env.WEB_DIST, share);
@@ -90,6 +95,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(recheck);
     clearInterval(reverify);
+    clearInterval(logoCleanup);
     server.close();
     void db.close().finally(() => process.exit(0));
   });

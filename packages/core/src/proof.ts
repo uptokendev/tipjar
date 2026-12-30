@@ -139,7 +139,7 @@ export function buildProofMessage(c: ProofChallenge): string {
 /** Words a jar cannot be called, because the site uses them as paths. */
 export const RESERVED_SLUGS = new Set([
   "about", "admin", "api", "app", "assets", "badge", "badges", "beer", "beers", "blog", "dashboard", "default", "docs", "edit",
-  "embed", "faq", "help", "home", "jar", "jars", "login", "logout", "new", "og", "preview", "privacy",
+  "embed", "faq", "help", "home", "jar", "jars", "login", "logos", "logout", "new", "og", "preview", "privacy",
   "settings", "share", "signin", "signup", "static", "status", "support", "terms", "tip", "tips", "www",
 ]);
 

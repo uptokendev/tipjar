@@ -87,6 +87,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visib
   background: var(--bg); color: var(--ink); font-weight: 400; font-size: 1rem;
 }
 .field textarea { resize: vertical; }
+.logo-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
 .check-row { display: flex; gap: 0.5rem; align-items: center; font-size: 0.95rem; margin: 0.75rem 0; }
 input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--ink); flex: none; }
 .checks { display: flex; flex-wrap: wrap; gap: 0.4rem 0.9rem; margin: 0.75rem 0; font-size: 0.9rem; }

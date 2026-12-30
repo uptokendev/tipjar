@@ -164,3 +164,32 @@ export async function latestProof(q: Queryable, jarId: string, kind: ProofKind, 
   );
   return rows[0] ?? null;
 }
+
+/** The same picture again is the same row; its day of grace starts over. */
+export async function saveLogo(q: Queryable, id: string, png: Buffer, now: Date): Promise<void> {
+  await q.query("insert into logos (id, png, created_at) values ($1, $2, $3) on conflict (id) do update set created_at = excluded.created_at", [id, png, now]);
+}
+
+export async function getLogo(q: Queryable, id: string): Promise<Buffer | null> {
+  const { rows } = await q.query<{ png: Uint8Array }>("select png from logos where id = $1", [id]);
+  return rows[0] ? Buffer.from(rows[0].png) : null;
+}
+
+/** A jar is being saved with this logo. False: there is no such logo. */
+export async function useLogo(q: Queryable, id: string): Promise<boolean> {
+  const { rows } = await q.query("update logos set used = true where id = $1 returning id", [id]);
+  return rows.length > 0;
+}
+
+const UNREFERENCED = "not exists (select 1 from jars where jars.logo_url like '%/logos/' || logos.id || '.png')";
+
+/** A jar stopped using this logo: if no other jar points at it, it may be deleted. */
+export async function releaseLogo(q: Queryable, id: string): Promise<void> {
+  await q.query(`update logos set used = false where id = $1 and ${UNREFERENCED}`, [id]);
+}
+
+/** Deletes logos uploaded over a day ago that no jar uses. */
+export async function deleteUnusedLogos(q: Queryable, now: Date): Promise<number> {
+  const { rows } = await q.query(`delete from logos where not used and created_at < $1 and ${UNREFERENCED} returning id`, [new Date(now.getTime() - 86_400_000)]);
+  return rows.length;
+}

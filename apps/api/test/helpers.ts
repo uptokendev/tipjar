@@ -124,7 +124,7 @@ export async function setup(opts: { onChain?: EvmVerifier["verifyOnChain"]; conf
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x2a" }));
     }) as unknown as typeof fetch,
   });
-  const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, now: clock.now, fetchLogo: opts.fetchLogo });
+  const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now: clock.now, fetchLogo: opts.fetchLogo });
   const app = createApp({
     share,
     rpcProxy,

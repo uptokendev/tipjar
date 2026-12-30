@@ -52,7 +52,7 @@ export async function serveWeb(app: Hono, dir: string, share?: ShareService) {
 
   app.get("*", async (c) => {
     const path = c.req.path;
-    if (path.startsWith("/api/") || path.startsWith("/badge/") || path.startsWith("/og/")) return c.json({ error: "Not found" }, 404);
+    if (path.startsWith("/api/") || path.startsWith("/badge/") || path.startsWith("/og/") || path.startsWith("/logos/")) return c.json({ error: "Not found" }, 404);
     let rel: string;
     try {
       rel = decodeURIComponent(path);

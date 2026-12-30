@@ -114,7 +114,11 @@ function cleanText(value: unknown, field: string, max: number, required = false)
   return v || undefined;
 }
 
-function cleanUrl(value: unknown, field: string): string | undefined {
+/** A logo uploaded to a copy of the site run on this machine (http://localhost/logos/...). */
+const isLocalLogo = (url: URL) =>
+  url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1") && /^\/logos\/[0-9a-f]{64}\.png$/.test(url.pathname);
+
+function cleanUrl(value: unknown, field: string, alsoAllow?: (url: URL) => boolean): string | undefined {
   const v = cleanText(value, field, 300);
   if (!v) return undefined;
   let url: URL;
@@ -123,7 +127,7 @@ function cleanUrl(value: unknown, field: string): string | undefined {
   } catch {
     throw new JarError(`${field} is not a valid link`);
   }
-  if (url.protocol !== "https:") throw new JarError(`${field} must start with https://`);
+  if (url.protocol !== "https:" && !alsoAllow?.(url)) throw new JarError(`${field} must start with https://`);
   return url.toString();
 }
 
@@ -162,7 +166,7 @@ export function parseJar(input: unknown): Jar {
     slug,
     name: cleanText(raw.name, "Name", 60, true)!,
     description: cleanText(raw.description, "Description", 280),
-    logoUrl: cleanUrl(raw.logoUrl, "Logo"),
+    logoUrl: cleanUrl(raw.logoUrl, "Logo", isLocalLogo),
     links: {
       website: cleanUrl(links.website, "Website"),
       x: cleanUrl(links.x, "X link"),

@@ -7,8 +7,8 @@ import { createHash } from "node:crypto";
 import { CHAINS, isReservedSlug, jarChains, jarCoin, SLUG_RE } from "@tipjar/core";
 import { defaultCardSvg, jarCardSvg, renderPng, type CardJar } from "./card.js";
 import type { Db } from "./db.js";
-import { fetchLogoFile, logoDataUri, type LogoFetcher } from "./logo.js";
-import { getJar, rowToJar, type JarRow } from "./store.js";
+import { fetchLogoFile, logoDataUri, ownLogoId, type LogoFetcher } from "./logo.js";
+import { getJar, getLogo, rowToJar, type JarRow } from "./store.js";
 import type { TipService } from "./tips.js";
 import type { VerificationService } from "./verifications.js";
 
@@ -49,6 +49,8 @@ export interface ShareDeps {
   tips: TipService;
   verifications: VerificationService;
   publicUrl: string;
+  /** With publicUrl, the origins whose /logos/ links are read from the database. */
+  webOrigins?: string[];
   now?: () => Date;
   fetchLogo?: LogoFetcher;
 }
@@ -167,8 +169,16 @@ export function createShare(deps: ShareDeps): ShareService {
     return oneAtATime(() => draw(card));
   }
 
+  /** An uploaded logo straight from the database; an outside one over the network. */
+  async function logoFor(url: string): Promise<string | null> {
+    const id = ownLogoId(url, [publicUrl, ...(deps.webOrigins ?? [])]);
+    if (id === null) return logoDataUri(url, fetchLogo);
+    const png = id ? await getLogo(db, id) : null;
+    return png ? `data:image/png;base64,${png.toString("base64")}` : null;
+  }
+
   async function draw(card: ShareInfo): Promise<Uint8Array<ArrayBuffer>> {
-    const jar: CardJar = { ...card, logo: card.logoUrl ? await logoDataUri(card.logoUrl, fetchLogo) : null };
+    const jar: CardJar = { ...card, logo: card.logoUrl ? await logoFor(card.logoUrl) : null };
     try {
       return await renderPng(jarCardSvg(jar, host));
     } catch (e) {

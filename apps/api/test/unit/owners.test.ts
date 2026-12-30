@@ -417,13 +417,13 @@ describe("a jar for a coin", () => {
     const r = fakeRegistry();
     s = await setup({ ownerRegistry: r.registry });
     const wallet = evmSigner();
-    const mine = { ...jarBody("mine", wallet.address), coin };
+    const mine = { ...jarBody("owned", wallet.address), coin };
     await s.call("POST", "/api/jars", { jar: mine, proofs: [await prove(wallet, "create", mine)] });
     s.clock.advance(1_000);
     await coinJar("burner", { burn: coin });
     r.known.set(`base:${TOKEN}`, owns(wallet.address));
     const { jars } = (await s.call("GET", `/api/jars?token=base:${TOKEN}`)).body;
-    expect(jars.map((j: { slug: string }) => j.slug)).toEqual(["mine", "burner"]);
+    expect(jars.map((j: { slug: string }) => j.slug)).toEqual(["owned", "burner"]);
     expect(jars[0]).toMatchObject({ coin, tipsAllowed: true });
     expect(jars[1]).toMatchObject({ tipsAllowed: false });
   });

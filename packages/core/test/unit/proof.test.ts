@@ -71,6 +71,7 @@ describe("slugs", () => {
 
   it("reserves site paths", () => {
     expect(isReservedSlug("new")).toBe(true);
+    expect(isReservedSlug("mine")).toBe(true);
     expect(isReservedSlug("API")).toBe(true);
     expect(isReservedSlug("my-project")).toBe(false);
   });

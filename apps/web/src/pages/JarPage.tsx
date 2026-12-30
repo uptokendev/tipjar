@@ -7,14 +7,8 @@ import { getTokenInfo, type PublicVerification } from "../api";
 import { NETWORK } from "../config";
 import { compactUnits, dollars, TipFeed, useTips } from "../components/TipFeed";
 import { TipForm } from "../components/TipForm";
+import { JarLogo } from "../components/JarLogo";
 import { XApprovedPill, XCheck, XResultBanner } from "../components/XCheck";
-
-const initials = (name: string) =>
-  name
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? "")
-    .join("");
 
 const DAY = 86_400_000;
 
@@ -100,7 +94,7 @@ export function JarPage({
     <div className="jar-page">
       <div className="card shadow jar-head">
         <div className="jar-title">
-          {jar.logoUrl ? <img className="logo" src={jar.logoUrl} alt="" /> : <div className="logo logo-fallback" aria-hidden="true">{initials(jar.name)}</div>}
+          <JarLogo jar={jar} />
           <div>
             <h1>Buy {jar.name} a beer</h1>
             {jar.slug === "preview" ? (

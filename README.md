@@ -72,7 +72,7 @@ Go to [buymeabeer.xyz/new](https://buymeabeer.xyz/new). No account or email is n
 7. **Sign once with each wallet.** Signing is free and sends no transaction.
 8. **Coin** or **Buy and burn** (both optional). Read [Coin jars](#coin-jars) first: naming a
    coin closes plain beers until the coin's owner is proven.
-9. **Create the jar.**
+9. **Create the jar.** The address changes to `/<name>/edit`, so reloading opens the jar's settings.
 
 ### Why each wallet signs
 
@@ -87,6 +87,15 @@ on one jar, once, for 10 minutes. If you change a wallet or a chain after signin
   lists. A contract wallet only exists where it was deployed, and the same address on another
   chain can belong to someone else.
 - A Solana multisig vault cannot be used: it cannot sign a message.
+
+### My jars
+
+[buymeabeer.xyz/mine](https://buymeabeer.xyz/mine), or **My jars** at the top of the site. Connect
+an EVM wallet, a Solana wallet or both to see every jar that receives on that address, with links
+to its settings and share pages. At most 50 jars per address, newest first.
+
+Looking needs no account, password or signature: which wallets a jar pays is already public.
+Changes still need a signature from one of the jar's wallets.
 
 ### Editing a jar
 
@@ -500,6 +509,9 @@ The project can hide any name and message, or remove the beer from the list.
 One Docker image serves the site, the API, `embed.js`, badges, link previews and an RPC proxy.
 It needs a Postgres database and a domain with TLS.
 
+The note that the site is free and open source, and that a beer for you helps keep it running,
+appears only with a verified host jar (`VITE_HOST_JAR`, `VITE_HOST_NAME`, `VITE_HOST_VERIFIED`).
+
 ### Quick start with Docker
 
 ```bash
@@ -567,7 +579,7 @@ JavaScript, so never put a secret in one.
 | `VITE_NETWORK` | `mainnet` | `mainnet` or `testnet` |
 | `VITE_RPC_PROXY` | `1` | The page reads the chain through your server's RPC proxy |
 | `VITE_WALLETCONNECT_PROJECT_ID` | empty | Turns on WalletConnect for EVM wallets |
-| `VITE_HOST_JAR` | empty | Link name of your own jar, offered after a paid beer and in the footer |
+| `VITE_HOST_JAR` | empty | Link name of your own jar, offered after a paid beer, on the home page and in the footer |
 | `VITE_HOST_NAME` | empty | Your name on that offer |
 | `VITE_HOST_VERIFIED` | empty | The domain or `github.com/org/repo` that must have verified that jar, or nothing is shown |
 
@@ -724,6 +736,7 @@ header from `WEB_ORIGINS`.
 | `GET /api/health` | `ok`, `network`, `xSignIn` and `xCallback` | none |
 | `GET /api/jars/:slug` | one jar | read |
 | `GET /api/jars?token=<chain>:<address>` | jars for a coin, at most 20: the registry's owner first, then the X-approved jar, then newest | read |
+| `GET /api/jars?wallet=<address>` | jars with this receiving wallet, newest first, at most 50. EVM in any case, Solana exact | 60 / min |
 | `GET /api/slugs/:slug` | is this link name free | read |
 | `POST /api/challenges` | message to sign for one wallet, action and jar (site only) | 30 / 10 min |
 | `POST /api/jars` | create a jar, with signatures | write |

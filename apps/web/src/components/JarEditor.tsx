@@ -23,9 +23,8 @@ import {
   walletsIntent,
 } from "@tipjar/core";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAccount, useConnect, useDisconnect, useSignMessage } from "wagmi";
+import { useAccount, useDisconnect, useSignMessage } from "wagmi";
 import { useQuery } from "@tanstack/react-query";
 import { checkSlug, createChallenge, createJar, getTokenInfo, LOGO_MAX_BYTES, updateJar, uploadLogo, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
@@ -34,6 +33,7 @@ import { Beer } from "./Beer";
 import { ShareJar } from "./ShareJar";
 import { TipMessages } from "./TipMessages";
 import { VerifyJar } from "./VerifyJar";
+import { EvmWalletButtons, SolanaWalletButtons } from "./WalletButtons";
 import { useXSignIn } from "./XCheck";
 
 type Props = { mode: "create" } | { mode: "edit"; jar: PublicJar };
@@ -103,23 +103,9 @@ export function JarEditor(props: Props) {
   }, [slug, props.mode]);
 
   const evm = useAccount();
-  const { connectors, connect, isPending: evmConnecting } = useConnect();
   const { disconnect: evmDisconnect } = useDisconnect();
   const { signMessageAsync } = useSignMessage();
   const sol = useWallet();
-  const [solWanted, setSolWanted] = useState(false);
-  useEffect(() => {
-    if (solWanted && sol.wallet && !sol.connected && !sol.connecting) {
-      sol.connect().catch((e) => setError(friendlyError(e)));
-      setSolWanted(false);
-    }
-  }, [solWanted, sol]);
-
-  const announced = connectors.some((c) => c.type === "injected" && c.id !== "injected");
-  const hasInjected = typeof window !== "undefined" && "ethereum" in window;
-  const evmConnectors = connectors.filter((c) => !(c.id === "injected" && (announced || !hasInjected)));
-  const solWallets = sol.wallets.filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable);
-
   const currentWallets = useMemo(() => {
     const out = new Set<string>();
     if (initial?.wallets.evm) out.add(key("evm", initial.wallets.evm.address));
@@ -230,7 +216,10 @@ export function JarEditor(props: Props) {
     setBusy("submit");
     try {
       if (props.mode === "create") {
-        setCreated(await createJar(jar, send));
+        const made = await createJar(jar, send);
+        // The page stays as it is; a reload now opens the jar's settings, not an empty form.
+        window.history.replaceState(null, "", `/${made.slug}/edit${window.location.search}`);
+        setCreated(made);
       } else {
         await updateJar(slug, jar, send);
         window.location.href = `/${slug}`;
@@ -425,15 +414,7 @@ export function JarEditor(props: Props) {
             </button>
           </div>
         ) : (
-          <div className="chips">
-            {evmConnectors.map((c) => (
-              <button key={c.uid} className="button secondary" disabled={evmConnecting} onClick={() => connect({ connector: c })}>
-                {c.icon && <img src={c.icon} alt="" className="wallet-icon" />}
-                {c.id === "injected" ? "Browser wallet" : c.name}
-              </button>
-            ))}
-            {evmConnectors.length === 0 && <span className="hint">No EVM wallet found in this browser.</span>}
-          </div>
+          <EvmWalletButtons />
         )}
         {evmWallet && evmConnected && evm.address !== evmWallet.address && !proofFor("evm", evmWallet.address) && (
           <div className="hint">
@@ -465,15 +446,7 @@ export function JarEditor(props: Props) {
             </button>
           </div>
         ) : (
-          <div className="chips">
-            {solWallets.map((w) => (
-              <button key={w.adapter.name} className="button secondary" disabled={sol.connecting} onClick={() => { sol.select(w.adapter.name); setSolWanted(true); }}>
-                {w.adapter.icon && <img src={w.adapter.icon} alt="" className="wallet-icon" />}
-                {w.adapter.name}
-              </button>
-            ))}
-            {solWallets.length === 0 && <span className="hint">No Solana wallet found in this browser.</span>}
-          </div>
+          <SolanaWalletButtons onError={setError} />
         )}
 
         {staleSignature && <div className="hint">You changed the wallets or the coin after signing. Sign again: the message names them.</div>}

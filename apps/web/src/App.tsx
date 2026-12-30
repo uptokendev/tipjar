@@ -9,11 +9,13 @@ import { NETWORK, REPO_URL } from "./config";
 import { useHostJar } from "./components/HostBeer";
 import { previewJar } from "./jars";
 import { Home } from "./pages/Home";
+import { MyJars } from "./pages/MyJars";
 import { JarPage } from "./pages/JarPage";
 
 type Route =
   | { kind: "home" }
   | { kind: "new" }
+  | { kind: "mine" }
   | { kind: "preview"; jar: Jar }
   | { kind: "jar"; slug: string }
   | { kind: "edit"; slug: string }
@@ -24,6 +26,7 @@ function route(): Route {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { kind: "home" };
   if (path === "/new") return { kind: "new" };
+  if (path === "/mine") return { kind: "mine" };
   if (path === "/preview") {
     try {
       return { kind: "preview", jar: previewJar(new URLSearchParams(window.location.search)) };
@@ -70,14 +73,20 @@ export function App() {
             <Beer size={32} />
             <span>Buy me a beer</span>
           </a>
-          <a className="button make-own" href="/new">
-            Make your own jar
-          </a>
+          <nav className="site-nav">
+            <a className="my-jars" href="/mine">
+              My jars
+            </a>
+            <a className="button make-own" href="/new">
+              Make your own jar
+            </a>
+          </nav>
         </header>
       )}
       <main className="main">
         {r.kind === "home" && <Home />}
         {r.kind === "new" && <JarEditor mode="create" />}
+        {r.kind === "mine" && <MyJars />}
         {r.kind === "preview" && <JarPage jar={r.jar} />}
         {r.kind === "jar" && <LoadJar slug={r.slug}>{(jar) => <JarPage jar={jar} walletsChangedAt={jar.walletsChangedAt} verified={jar.verified} burnProven={jar.burnProven} tipsAllowed={jar.tipsAllowed} ownerX={jar.ownerProof === "x" ? jar.ownerX : null} />}</LoadJar>}
         {r.kind === "edit" && <LoadJar slug={r.slug}>{(jar) => <JarEditor mode="edit" jar={jar} />}</LoadJar>}
@@ -98,6 +107,11 @@ export function App() {
         {r.kind === "missing" && <Missing reason={r.reason} />}
       </main>
       <footer className={embed ? "footer footer-embed" : "footer"}>
+        {host && (
+          <span className="footer-support">
+            Buy me a beer is free and open source. There is no fee on any beer. Buying {host.name} a beer helps keep it running.
+          </span>
+        )}
         <span>Beers go straight from your wallet to the project's wallet. This site never holds money.</span>
         <span>
           <a href={REPO_URL} target="_blank" rel="noreferrer">Open source</a> · by MemeWarzone

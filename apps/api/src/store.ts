@@ -90,6 +90,17 @@ export async function jarsByCoin(q: Queryable, chain: ChainKey, token: string, o
   return rows;
 }
 
+/**
+ * Jars with this receiving wallet, newest first. EVM addresses are matched without case,
+ * Solana addresses exactly.
+ */
+export async function jarsByWallet(q: Queryable, kind: ProofKind, address: string, limit = 50): Promise<JarRow[]> {
+  // The conditions match the indexes in 011_jar_wallets.sql.
+  const where = kind === "evm" ? "evm_address is not null and lower(evm_address) = lower($1)" : "solana_address = $1";
+  const { rows } = await q.query<JarRow>(`select * from jars where ${where} order by created_at desc, id desc limit $2`, [address, limit]);
+  return rows;
+}
+
 const jarColumns = (jar: Jar) => [
   jar.name,
   jar.description ?? null,

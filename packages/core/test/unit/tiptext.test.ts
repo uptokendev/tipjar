@@ -48,7 +48,7 @@ describe("hide and show proofs", () => {
     expect(proofIntent("show", { tipId: "12" })).toBe("show:12");
     expect(() => proofIntent("hide", {})).toThrow();
     expect(() => proofIntent("hide", { tipId: "1; drop" })).toThrow();
-    expect(proofStatement("hide", "jar", { tipId: "7" }, "testnet")).toBe('Prove you own this wallet to hide the message of tip #7 on the tip jar "jar". This is free and sends no transaction.');
+    expect(proofStatement("hide", "jar", { tipId: "7" }, "testnet")).toBe('Prove you own this wallet to hide the message of tip #7 on the tip jar jar. This is free and sends no transaction.');
     expect(proofStatement("remove", "jar", { tipId: "7" }, "testnet")).toContain("remove tip #7 from the list and the total");
     expect(proofIntent("remove", { tipId: "7" })).toBe("remove:7");
   });

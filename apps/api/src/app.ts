@@ -98,7 +98,7 @@ import {
 import { TipBusyError, UNPROVEN_TIP_REASON, type TipGate, type TipService, type TipState } from "./tips.js";
 import type { TokenInfoService } from "./tokens.js";
 import type { OwnerAnswer } from "./owners.js";
-import type { VerificationRow, VerificationService } from "./verifications.js";
+import type { KnownXApproval, VerificationRow, VerificationService } from "./verifications.js";
 import type { XApprovals } from "./xapprovals.js";
 import type { XOwner } from "./xowner.js";
 import { clearSignInCookie } from "./xauth.js";
@@ -238,12 +238,21 @@ export function createApp(deps: AppDeps) {
   });
 
   // xSignIn: "Prove with X" is set up here (X_CLIENT_ID); the jar editor only mentions it then.
-  app.get("/api/health", (c) => c.json({ ok: true, network: config.network, xSignIn: !!(config.x && deps.xOwner) }));
+  // xCallback: where X sends the browser back. The page offers X sign-in only when it runs on that
+  // origin and its API on that host, since the sign-in cookie must reach the callback.
+  app.get("/api/health", (c) => {
+    const x = config.x && deps.xOwner ? config.x : undefined;
+    return c.json({ ok: true, network: config.network, xSignIn: !!x, xCallback: x?.redirectUri ?? null });
+  });
 
   /** A jar as the site and other services read it. Computed on every read, so a new proof shows by itself. */
-  async function publicJar(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[]) {
+  async function publicJar(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[], x?: KnownXApproval) {
     rows ??= (await verifications.rowsForJars([row.id])).get(String(row.id))!;
-    const [verified, burnProof, owner] = await Promise.all([verifications.publicFor(row, rows), verifications.burnProof(row, answer, rows), verifications.ownerProof(row, answer)]);
+    const [verified, burnProof, owner] = await Promise.all([
+      verifications.publicFor(row, rows),
+      verifications.burnProof(row, answer, rows, x),
+      verifications.ownerProof(row, answer, x),
+    ]);
     // No networks: the jar switched plain tips off itself. With a coin: only for its owner, as
     // the registry knows it or as the coin's X account approved. A tipjar.json does not prove that.
     const jar = rowToJar(row);
@@ -274,10 +283,10 @@ export function createApp(deps: AppDeps) {
       const xJar = (await deps.xApprovals?.liveJarForCoin(coin.chain, coin.token)) ?? null;
       if (answer.owners.length || xJar) rows = await jarsByCoin(db, coin.chain, coin.token, answer.owners.map((o) => o.address), 20, xJar);
     }
-    // The verification rows of all listed jars in one query.
-    const checks = await verifications.rowsForJars(rows.map((r) => r.id));
+    // The verification rows and X approvals of all listed jars, one query each.
+    const [checks, xLive] = await Promise.all([verifications.rowsForJars(rows.map((r) => r.id)), deps.xApprovals?.liveForJars(rows)]);
     c.header("cache-control", "public, max-age=0, s-maxage=30");
-    return c.json({ jars: await Promise.all(rows.map((r) => publicJar(r, answer, checks.get(String(r.id))))) });
+    return c.json({ jars: await Promise.all(rows.map((r) => publicJar(r, answer, checks.get(String(r.id)), xLive ? (xLive.get(String(r.id)) ?? null) : undefined))) });
   });
 
   app.get("/api/jars/:slug", async (c) => {
@@ -304,12 +313,13 @@ export function createApp(deps: AppDeps) {
   });
 
   // A form post from the jar page's confirm screen (a top-level navigation, so the cookie is set
-  // and the browser follows to X). Only this site's pages: someone else's page cannot send a
-  // visitor straight to X with our app, past the screen that names the wallets.
+  // and the browser follows to X). Only this site's own pages (PUBLIC_URL, not every WEB_ORIGINS
+  // entry): another page cannot send a visitor straight to X with our app, past the screen that
+  // names the wallets.
+  const xStartOrigin = new URL(config.publicUrl).origin;
   app.post("/api/x/start", async (c) => {
     if (!xOwner) throw xOff();
-    const origin = c.req.header("origin");
-    if (!origin || !config.webOrigins.includes(origin)) throw new ApiError(403, "Unknown site");
+    if (c.req.header("origin") !== xStartOrigin) throw new ApiError(403, "Unknown site");
     const form = await c.req.parseBody();
     const slug = typeof form.slug === "string" ? form.slug.toLowerCase() : "";
     const version = typeof form.version === "string" && /^[0-9]{1,9}$/.test(form.version) ? Number(form.version) : NaN;

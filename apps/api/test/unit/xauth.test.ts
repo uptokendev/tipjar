@@ -11,6 +11,7 @@ import {
   sameState,
   sealSignIn,
   signInCookie,
+  XBusyError,
   X_ME_URL,
   X_REVOKE_URL,
   X_STATE_TTL_MS,
@@ -162,6 +163,23 @@ describe("asking X who signed in", () => {
       const { client } = fakeX(answers);
       await expect(client.whoSignedIn("c", "v")).rejects.toThrow();
     }
+  });
+
+  it("asks beforeMe only once X gave a token; a busy answer skips users/me and still revokes", async () => {
+    let asked = 0;
+    const refused = fakeX({ token: Response.json({ error: "invalid_request" }, { status: 400 }) });
+    await expect(refused.client.whoSignedIn("c", "v", () => void asked++)).rejects.toThrow();
+    expect(asked).toBe(0);
+    const busy = fakeX({});
+    await expect(
+      busy.client.whoSignedIn("c", "v", () => {
+        asked++;
+        throw new XBusyError("cap");
+      }),
+    ).rejects.toBeInstanceOf(XBusyError);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked).toBe(1);
+    expect(busy.calls.map((c) => c.url)).toEqual([X_TOKEN_URL, X_REVOKE_URL]);
   });
 
   it("still revokes the token when users/me fails", async () => {

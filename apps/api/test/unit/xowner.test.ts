@@ -2,7 +2,9 @@ import { nativeAsset } from "@tipjar/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OfficialX } from "../../src/officialx.js";
 import type { OwnerRegistry, TokenOwner } from "../../src/owners.js";
-import { UNREADABLE_LAPSE_MS, X_RECHECK_MS, X_RETRY_MS } from "../../src/xapprovals.js";
+import { getJar } from "../../src/store.js";
+import { STALE_MS, UNREADABLE_LAPSE_MS, X_RECHECK_MS, X_RETRY_MS } from "../../src/xapprovals.js";
+import { X_CALLS_PER_HOUR } from "../../src/xowner.js";
 import { X_STATE_TTL_MS } from "../../src/xauth.js";
 import { evmSigner, jarBody, ORIGIN, setup, solanaSigner, X_APP } from "../helpers.js";
 
@@ -15,6 +17,7 @@ const TIPPER = "0x1111111111111111111111111111111111111111";
 const REFUSED = "This jar takes Buy & burn only until its owner is verified for its coin";
 const OFFICIAL: OfficialX = { status: "found", handle: "CoinOfficial", source: "dexscreener" };
 const OWNER = { id: "1234567890", username: "coinofficial" }; // X gives the name in its own case; any case matches
+const SITE = "https://buymeabeer.xyz"; // PUBLIC_URL in the test config: the only origin that may start a sign-in
 
 let s: Awaited<ReturnType<typeof setup>> | undefined;
 afterEach(async () => {
@@ -53,7 +56,7 @@ const xStatus = async (slug: string) => (await s!.call("GET", `/api/jars/${slug}
 async function startSignIn(slug: string, opts: { version?: number; origin?: string | null } = {}) {
   const version = opts.version ?? (await xStatus(slug)).version;
   const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded" };
-  if (opts.origin !== null) headers.origin = opts.origin ?? ORIGIN;
+  if (opts.origin !== null) headers.origin = opts.origin ?? SITE;
   const res = await s!.app.request("/api/x/start", { method: "POST", headers, body: new URLSearchParams({ slug, version: String(version) }).toString() });
   const location = res.headers.get("location") ?? "";
   const setCookie = res.headers.get("set-cookie");
@@ -104,7 +107,7 @@ describe("starting a sign-in", () => {
     await start();
     expect((await s!.call("GET", "/api/health")).body).toMatchObject({ ok: true, xSignIn: true });
     await makeJar("acme");
-    expect(await xStatus("acme")).toEqual({ coin: { chain: "base", token: TOKEN }, version: 1, official: OFFICIAL, approval: null });
+    expect(await xStatus("acme")).toEqual({ coin: { chain: "base", token: TOKEN }, version: 1, wallets: { solana: null, evm: expect.any(Object) }, official: OFFICIAL, approval: null });
     s!.officialXs.set(COIN, { status: "failed", reason: "Solana RPC: https://secret-rpc.example answered 401" });
     expect(await xStatus("acme")).toMatchObject({ official: { status: "failed" } });
     expect(JSON.stringify(await xStatus("acme"))).not.toContain("secret-rpc");
@@ -131,6 +134,33 @@ describe("starting a sign-in", () => {
     await makeJar("acme");
     expect((await startSignIn("acme", { origin: "https://evil.example" })).status).toBe(403);
     expect((await startSignIn("acme", { origin: null })).status).toBe(403);
+  });
+
+  it("not from another site in WEB_ORIGINS: only PUBLIC_URL shows the confirm screen", async () => {
+    s = await setup({ config: { x: X_APP, webOrigins: [ORIGIN, "https://partner.example"] } });
+    s.officialXs.set(COIN, OFFICIAL);
+    await makeJar("acme");
+    for (const origin of ["https://partner.example", ORIGIN]) {
+      const st = await startSignIn("acme", { origin });
+      expect([st.status, st.setCookie], origin).toEqual([403, null]);
+      expect(st.location, origin).not.toMatch(/^https:\/\/x\.com\//);
+    }
+    expect((await startSignIn("acme")).location).toMatch(/^https:\/\/x\.com\//);
+  });
+
+  it("the confirm screen's wallets come with the version, from the same read of the jar", async () => {
+    await start();
+    const { jar, wallet } = await makeJar("acme");
+    expect(await xStatus("acme")).toMatchObject({ version: 1, wallets: { solana: null, evm: { address: wallet.address, chains: jar.wallets.evm!.chains } } });
+    const other = evmSigner();
+    const moved = { ...jar, wallets: { evm: { address: other.address, chains: ["base"] } } };
+    expect((await s!.call("PUT", "/api/jars/acme", { jar: moved, proofs: [await s!.prove(wallet, "edit", moved), await s!.prove(other, "edit", moved)] })).status).toBe(200);
+    expect(await xStatus("acme")).toMatchObject({ version: 2, wallets: { solana: null, evm: { address: other.address, chains: ["base"] } } });
+  });
+
+  it("says in /api/health where X sends the browser back", async () => {
+    await start();
+    expect((await s!.call("GET", "/api/health")).body).toEqual({ ok: true, network: "testnet", xSignIn: true, xCallback: X_APP.redirectUri });
   });
 
   it("goes back to the jar instead when the jar changed, or the coin has no official X", async () => {
@@ -225,6 +255,31 @@ describe("finishing a sign-in", () => {
     expect(s!.xCalls).toHaveLength(1);
     expect((await get("acme")).tipsAllowed).toBe(false);
   });
+
+  it("codes X refuses do not use up the site-wide cap: it counts users/me calls only", async () => {
+    await start();
+    await makeJar("acme");
+    const owner = s!.xCheck.owner!;
+    const row = (await getJar(s!.db, "acme"))!;
+    const cookieOf = (c: string | undefined) => c!.split(";")[0]!;
+    const attempt = async (code: string) => {
+      const st = await owner.start(row, row.version);
+      return new URL((await owner.callback({ code, state: new URL(st.location).searchParams.get("state")! }, cookieOf(st.cookie))).location).searchParams.get("x");
+    };
+    // A script can start and finish sign-ins with made-up codes: X gives no token, and that is free.
+    for (let i = 0; i < X_CALLS_PER_HOUR + 20; i++) expect(await attempt("made-up")).toBe("x_error");
+    s!.xUsers.set("real", OWNER);
+    expect(await attempt("real")).toBe("approved");
+    // The cap still holds for calls that reach users/me.
+    for (let i = 1; i < X_CALLS_PER_HOUR; i++) {
+      s!.xUsers.set(`w${i}`, { id: "99", username: "SomeoneElse" });
+      expect(await attempt(`w${i}`)).toBe("wrong");
+    }
+    s!.xUsers.set("over", OWNER);
+    expect(await attempt("over")).toBe("busy");
+    s!.clock.advance(60 * 60_000);
+    expect(await attempt("over")).toBe("approved");
+  }, 120_000);
 
   it("a cancelled sign-in on X changes nothing", async () => {
     await start();
@@ -350,6 +405,19 @@ describe("a reused handle", () => {
     expect(await holder("first")).toMatchObject({ x_user_id: OWNER.id, lapsed_at: null });
     expect(await holder("second")).toBeUndefined();
     expect((await s!.call("GET", `/api/jars?token=${COIN}`)).body.jars[0].slug).toBe("first");
+  });
+
+  it("the coin's new official X replaces an approval by the former one", async () => {
+    await start();
+    await makeJar("first");
+    await makeJar("second");
+    expect((await signIn("first")).result).toEqual({ x: "approved" });
+    // The coin's X moved to another account; no daily check has run yet.
+    s!.officialXs.set(COIN, { status: "found", handle: "NewOfficial", source: "dexscreener" });
+    expect((await signIn("second", { id: "999", username: "newofficial" })).result).toEqual({ x: "approved" });
+    expect(await get("second")).toMatchObject({ tipsAllowed: true, ownerX: "NewOfficial" });
+    expect((await get("first")).tipsAllowed).toBe(false);
+    expect(await holder("first")).toMatchObject({ lapse_reason: "handle_changed" });
   });
 
   it("the same X account may still move it to another jar", async () => {
@@ -495,6 +563,32 @@ describe("an approval lapses", () => {
     s!.clock.advance(UNREADABLE_LAPSE_MS - X_RECHECK_MS);
     expect(await s!.xCheck.approvals.recheckDue()).toBe(1);
     expect(await xStatus("acme")).toMatchObject({ approval: { live: false, lapseReason: "unreadable" } });
+  });
+
+  it("not read for over 4 days (the daily check did not run): beers close until a check reads it", async () => {
+    await start();
+    await makeJar("acme");
+    await signIn("acme");
+    s!.clock.advance(STALE_MS - 1000);
+    expect((await get("acme")).tipsAllowed).toBe(true);
+    s!.clock.advance(2000);
+    expect(await get("acme")).toMatchObject({ tipsAllowed: false, ownerProof: null });
+    expect(await xStatus("acme")).toMatchObject({ approval: { live: false, lapseReason: "unreadable" } });
+    expect((await s!.call("GET", `/api/jars?token=${COIN}`)).body.jars[0]).toMatchObject({ slug: "acme", tipsAllowed: false });
+    // Stale, not ended: a check that reads the same handle opens it again.
+    expect(await s!.xCheck.approvals.recheckDue()).toBe(1);
+    expect(await get("acme")).toMatchObject({ tipsAllowed: true, ownerProof: "x" });
+  });
+
+  it("an approval checked every day stays open", async () => {
+    await start();
+    await makeJar("acme");
+    await signIn("acme");
+    for (let day = 0; day < 10; day++) {
+      s!.clock.advance(X_RECHECK_MS + 1000);
+      expect(await s!.xCheck.approvals.recheckDue()).toBe(1);
+      expect((await get("acme")).tipsAllowed, `day ${day}`).toBe(true);
+    }
   });
 
   it("a good read in between restarts the 3 days", async () => {

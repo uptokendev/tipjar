@@ -27,3 +27,8 @@ create table x_oauth_used (
   expires_at timestamptz not null
 );
 create index x_oauth_used_expires on x_oauth_used (expires_at);
+
+-- Removing a tip used to clear its hidden flag. A removed tip now keeps it, and putting a tip back
+-- keeps a hidden message hidden; tips removed before this had hidden = false, so hide them now:
+-- their text then stays off the page if the jar puts them back.
+update tips set hidden = true where removed and not hidden;

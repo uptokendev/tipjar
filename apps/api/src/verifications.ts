@@ -71,6 +71,9 @@ export interface XApprovalLookup {
   live(row: JarRow): Promise<{ handle: string } | null>;
 }
 
+/** A jar's live X approval when the caller already looked it up (a list does that in one query); undefined: look it up. */
+export type KnownXApproval = { handle: string } | null | undefined;
+
 export type FileFetcher = (url: string) => Promise<FetchedFile>;
 
 export interface VerificationService {
@@ -91,7 +94,7 @@ export interface VerificationService {
    * (listed in a tipjar.json that verifies the jar now), or null (not proven, or no token).
    * `answer`: the registry's answer for the jar's token, if the caller already has it.
    */
-  burnProof(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[]): Promise<BurnProof | null>;
+  burnProof(row: JarRow, answer?: OwnerAnswer, rows?: VerificationRow[], x?: KnownXApproval): Promise<BurnProof | null>;
   /** The registry's answer for one token. */
   owners(chain: ChainKey, token: string): Promise<OwnerAnswer>;
   /**
@@ -101,7 +104,7 @@ export interface VerificationService {
    */
   ownership(row: JarRow, answer?: OwnerAnswer): Promise<TipGate>;
   /** Why a coin jar takes beers: registry first, then X. null: it does not (or names no coin). */
-  ownerProof(row: JarRow, answer?: OwnerAnswer): Promise<OwnerProof>;
+  ownerProof(row: JarRow, answer?: OwnerAnswer, x?: KnownXApproval): Promise<OwnerProof>;
   /** ownership() of the jar as it is now. */
   tipGate(jarId: string): Promise<TipGate>;
   statusFor(row: JarRow): Promise<VerificationStatus[]>;
@@ -234,12 +237,14 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
   }
 
   /** The registry first; then a live X approval. Either one opens beers. */
-  async function owner(row: JarRow, answer?: OwnerAnswer): Promise<{ gate: TipGate; proof: OwnerProof }> {
+  const liveX = async (row: JarRow, known: KnownXApproval) => (known !== undefined ? known : ((await deps.xApprovals?.live(row)) ?? null));
+
+  async function owner(row: JarRow, answer?: OwnerAnswer, known?: KnownXApproval): Promise<{ gate: TipGate; proof: OwnerProof }> {
     const jar = rowToJar(row);
     if (!jarCoin(jar)) return { gate: "yes", proof: null };
     const registry = await registryOwnership(jar, answer);
     if (registry === "yes") return { gate: "yes", proof: { proof: "registry" } };
-    const x = await deps.xApprovals?.live(row);
+    const x = await liveX(row, known);
     if (x) return { gate: "yes", proof: { proof: "x", handle: x.handle } };
     return { gate: registry, proof: null };
   }
@@ -268,7 +273,7 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
     statusFor,
     owners: (chain, token) => ownerRegistry.owners(chain, token),
     ownership: async (row, answer) => (await owner(row, answer)).gate,
-    ownerProof: async (row, answer) => (await owner(row, answer)).proof,
+    ownerProof: async (row, answer, x) => (await owner(row, answer, x)).proof,
     async tipGate(jarId) {
       const row = await getJarById(db, jarId);
       return row ? (await owner(row)).gate : "unknown";
@@ -280,12 +285,12 @@ export function createVerificationService(deps: { db: Db; fetchFile: FileFetcher
       for (const r of rows) out.get(String(r.jar_id))?.push(r);
       return out;
     },
-    async burnProof(row, answer, given) {
+    async burnProof(row, answer, given, x) {
       const jar = rowToJar(row);
       if (!jar.burn) return null;
       if ((await registryOwnership(jar, answer)) === "yes") return "registry";
       // The coin's official X approved this jar for it.
-      if (await deps.xApprovals?.live(row)) return "x";
+      if (await liveX(row, x)) return "x";
       const key = tokenKey(jar.burn.chain, jar.burn.token);
       const rows = given ?? (await rowsFor(row.id));
       const t = now();

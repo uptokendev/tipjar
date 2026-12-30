@@ -44,6 +44,8 @@ export type XLapseReason = "wallets_changed" | "coin_changed" | "handle_changed"
 export interface XStatus {
   coin: { chain: ChainKey; token: string };
   version: number;
+  /** The jar's wallets at `version`: the confirm screen shows only these. */
+  wallets: { solana: { address: string } | null; evm: { address: string; chains: ChainKey[] } | null };
   official: { status: "found"; handle: string; source: "metadata" | "dexscreener" } | { status: "none"; reason: NoXReason } | { status: "failed" };
   approval: { handle: string; approvedAt: string; live: boolean; lapseReason: XLapseReason | null } | null;
 }
@@ -64,6 +66,24 @@ export interface Health {
   network: string;
   /** "Prove with X" is set up (X_CLIENT_ID on the API). */
   xSignIn?: boolean;
+  /** Where X sends the browser back after sign-in (PUBLIC_URL/api/x/callback). */
+  xCallback?: string | null;
+}
+
+/**
+ * Can X sign-in finish from this page? The API sets its sign-in cookie on its own host, and X
+ * returns to xCallback: they must be the same host, and the page must be on PUBLIC_URL (the API
+ * accepts the start form from there only). A web build on another host than its API (VITE_API_URL
+ * on another domain) does not offer X sign-in.
+ */
+export function xSignInWorks(h: Health | undefined, pageHref = window.location.href): boolean {
+  if (!h?.xSignIn || !h.xCallback) return false;
+  try {
+    const callback = new URL(h.xCallback);
+    return new URL(pageHref).origin === callback.origin && new URL(API_URL, pageHref).hostname === callback.hostname;
+  } catch {
+    return false;
+  }
 }
 
 export const getHealth = () => request<Health>("GET", "/api/health");

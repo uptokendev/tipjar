@@ -89,10 +89,11 @@ export async function setup(
       },
     },
     client: opts.xClient ?? {
-      async whoSignedIn(code, verifier) {
+      async whoSignedIn(code, verifier, beforeMe) {
         xCalls.push(`${code}:${verifier}`);
         const u = xUsers.get(code);
-        if (!u) throw new Error("unknown code");
+        if (!u) throw new Error("unknown code"); // X refuses the code: no token, no users/me call
+        beforeMe?.();
         if (u instanceof Error) throw u;
         return u;
       },

@@ -75,6 +75,16 @@ describe("reading a verification file", () => {
     expect(e).toMatchObject({ definite: true, message: "The file redirects to another site (other.test). Put it on example.test itself." });
   });
 
+  it("a caller can narrow where redirects may go", async () => {
+    routes.set("/to-www", (res) => res.writeHead(302, { location: "https://www.example.test/www-ok" }).end());
+    routes.set("/www-ok", (res) => res.writeHead(200).end("ok"));
+    expect((await safeFetch("https://example.test/to-www", opts)).body).toBe("ok");
+    const seen: string[] = [];
+    const e = await failure(safeFetch("https://example.test/to-www", { ...opts, redirectAllowed: (site, host) => (seen.push(`${site}>${host}`), false) }));
+    expect(e.message).toMatch(/another site \(www.example.test\)/);
+    expect(seen).toEqual(["example.test>www.example.test"]);
+  });
+
   it("closes the connection on an error page instead of reading it to the end", async () => {
     let closed = false;
     routes.set("/drip", (res) => {

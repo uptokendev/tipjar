@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderAsync } from "@resvg/resvg-js";
-import { BEER_COLORS, beerSvg } from "@tipjar/core";
+import { BEER_COLORS, beerLine, beerSvg } from "@tipjar/core";
 import { fontWidths, type FontWidths } from "./fontwidth.js";
 
 const WIDTH = 1200;
@@ -211,6 +211,22 @@ function headingBlock(h: { lines: string[]; st: Style }, y: number): { svg: stri
   return { svg, height: h.lines.length * lineHeight };
 }
 
+/** The jar's logo, or its initials on ink: 88px from `y`. */
+function logoBox(logo: string | null, name: string, y: number): string {
+  if (logo) {
+    return (
+      `<clipPath id="logo"><rect x="${LEFT}" y="${y}" width="88" height="88" rx="24"/></clipPath>` +
+      `<rect x="${LEFT}" y="${y}" width="88" height="88" rx="24" fill="${FOAM}"/>` +
+      `<image x="${LEFT}" y="${y}" width="88" height="88" preserveAspectRatio="xMidYMid slice" clip-path="url(#logo)" href="${logo}"/>`
+    );
+  }
+  const st: Style = { family: HEADING, weight: 800, size: 36 };
+  return (
+    `<rect x="${LEFT}" y="${y}" width="88" height="88" rx="24" fill="${INK}"/>` +
+    text(initials(name), LEFT + 44, y + 44 + st.size * 0.35, st, AMBER, ' text-anchor="middle"')
+  );
+}
+
 export function jarCardSvg(jar: CardJar, host: string): string {
   const name = drawable(jar.name, jar.slug);
   // "a beer" stays on one line.
@@ -220,19 +236,7 @@ export function jarCardSvg(jar: CardJar, host: string): string {
   const total = 88 + gap + heading.lines.length * heading.st.size * 0.98 + gap + 44 + gap + 52;
   let y = Math.round((HEIGHT - total) / 2);
 
-  let body = "";
-  // Logo, or initials on ink.
-  if (jar.logo) {
-    body +=
-      `<clipPath id="logo"><rect x="${LEFT}" y="${y}" width="88" height="88" rx="24"/></clipPath>` +
-      `<rect x="${LEFT}" y="${y}" width="88" height="88" rx="24" fill="${FOAM}"/>` +
-      `<image x="${LEFT}" y="${y}" width="88" height="88" preserveAspectRatio="xMidYMid slice" clip-path="url(#logo)" href="${jar.logo}"/>`;
-  } else {
-    const st: Style = { family: HEADING, weight: 800, size: 36 };
-    body +=
-      `<rect x="${LEFT}" y="${y}" width="88" height="88" rx="24" fill="${INK}"/>` +
-      text(initials(name), LEFT + 44, y + 44 + st.size * 0.35, st, AMBER, ' text-anchor="middle"');
-  }
+  let body = logoBox(jar.logo, name, y);
   if (jar.verified) {
     const px = LEFT + 88 + 18;
     const label = fitLine(jar.verified, { family: BODY, weight: 700, size: 22 }, COLUMN - 88 - 18 - 60, 16);
@@ -250,6 +254,64 @@ export function jarCardSvg(jar: CardJar, host: string): string {
   body += text(totals.s, LEFT, y + 22 + totals.st.size * 0.35, totals.st, INK);
   y += 44 + gap;
   body += addressRow(`${host}/${jar.slug}`, y);
+  return frame(body);
+}
+
+export interface CardBeer {
+  slug: string;
+  jarName: string;
+  logo: string | null;
+  who: string | null;
+  usdCents: number;
+  /** A Buy & burn: the token's symbol, null if unknown. Undefined: a plain beer. */
+  burnSymbol?: string | null;
+  message: string | null;
+  /** The network it was paid on, as displayed. */
+  chainName: string;
+  symbol: string | null;
+}
+
+/** Up to `max` lines; what does not fit ends with "…". */
+function clamp(s: string, st: Style, column: number, max: number): string[] {
+  const { lines } = wrap(s, st, column);
+  if (lines.length <= max) return lines;
+  let last = lines[max - 1]!;
+  while (last && width(`${last}…`, st) > column) last = Array.from(last).slice(0, -1).join("");
+  return [...lines.slice(0, max - 1), `${last}…`];
+}
+
+/** The card of one beer: who bought it, how much, their message, on which network. */
+export function beerCardSvg(beer: CardBeer, host: string): string {
+  const jarName = drawable(beer.jarName, beer.slug);
+  const who = beer.who ? drawable(beer.who, "Someone") : null;
+  const line = beerLine({ who, jarName, usdCents: beer.usdCents, ...(beer.burnSymbol !== undefined ? { burnSymbol: beer.burnSymbol && drawable(beer.burnSymbol, "tokens") } : {}) });
+  // "a $5 beer" stays on one line.
+  const heading = fitHeading(line.replace(/ (an?) (\$\S+) beer$/, "\u00a0$1\u00a0$2\u00a0beer"), COLUMN);
+  const quoted = beer.message ? drawable(beer.message, "") : "";
+  const messageStyle: Style = { family: BODY, weight: 600, size: 30 };
+  const message = quoted ? clamp(`“${quoted}”`, messageStyle, COLUMN, 3) : [];
+  const gap = 24;
+  const headingHeight = heading.lines.length * heading.st.size * 0.98;
+  const total = 88 + gap + headingHeight + (message.length ? gap + message.length * 40 : 0) + gap + 52;
+  let y = Math.max(16, Math.round((HEIGHT - total) / 2));
+
+  let body = logoBox(beer.logo, jarName, y);
+  // The network and coin, where the jar card has its badge.
+  const paid = fitLine(beer.symbol ? `${beer.symbol} on ${beer.chainName}` : beer.chainName, { family: BODY, weight: 700, size: 22 }, COLUMN - 88 - 18 - 36, 16);
+  const w = Math.ceil(paid.w) + 36;
+  const px = LEFT + 88 + 18;
+  body +=
+    `<rect x="${px + 1.5}" y="${y + 23.5}" width="${w - 3}" height="41" rx="20.5" fill="${FOAM}" stroke="${INK}" stroke-width="3"/>` +
+    text(paid.s, px + 18, y + 44 + paid.st.size * 0.36, paid.st, INK);
+  y += 88 + gap;
+  const h = headingBlock(heading, y);
+  body += h.svg;
+  y += h.height + gap;
+  if (message.length) {
+    body += message.map((l, i) => text(l, LEFT, y + i * 40 + 31, messageStyle, INK)).join("");
+    y += message.length * 40 + gap;
+  }
+  body += addressRow(`${host}/${beer.slug}`, y);
   return frame(body);
 }
 

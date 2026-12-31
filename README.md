@@ -15,11 +15,12 @@ The repo and packages are named `tipjar`. MIT licensed: you can run your own cop
 4. [Coin jars](#coin-jars)
 5. [Buy and burn](#buy-and-burn)
 6. [Share your jar](#share-your-jar)
-7. [Sending a beer](#sending-a-beer)
-8. [Host your own](#host-your-own)
-9. [For developers](#for-developers)
-10. [Security model](#security-model)
-11. [License and contributing](#license-and-contributing)
+7. [Search engines and AI tools](#search-engines-and-ai-tools)
+8. [Sending a beer](#sending-a-beer)
+9. [Host your own](#host-your-own)
+10. [For developers](#for-developers)
+11. [Security model](#security-model)
+12. [License and contributing](#license-and-contributing)
 
 ## What it is
 
@@ -459,6 +460,27 @@ verified domain and total. The picture is `/og/<name>.png` (1200x630). The card 
 Greek and Cyrillic; a name in another script is shown as the link name. A logo that is an
 outside link must be a PNG, JPEG or WebP of at most 1 MB and 16 million pixels, or the card
 shows initials.
+
+### A card per beer
+
+A listed beer has its own page, `/<name>/beer/<chain>/<transaction>`, and its own card at
+`/og/beer/<chain>/<transaction>.png`: who bought it, the amount, the message and the network.
+The thank-you screen offers **Share your beer** once the beer is listed. A hidden message is not
+drawn, and a removed beer has no card. Services that already fetched a card may keep their copy.
+
+## Search engines and AI tools
+
+The server writes each page's title, preview tags, canonical address, structured data
+(schema.org JSON-LD) and content into the HTML, so a reader without JavaScript sees it.
+
+- A jar is indexed only if it has a verified badge (website, GitHub or X) or at least one listed
+  beer. Other jars, beer pages, My jars, preview, edit and share pages are `noindex,follow`.
+- `/robots.txt` allows all crawlers and closes `/api/`, except the jar reads under `/api/jars/`
+  that the page needs when a search engine runs it. API answers carry `X-Robots-Tag: noindex`.
+- `/sitemap.xml`, `/llms.txt` and `/llms-full.txt` are made from the database, at most 5 minutes
+  old.
+- The page text is in `packages/core/src/site.ts`, shared by the app and the server. A new page
+  to index is one entry in `STATIC_PAGES` (`apps/api/src/seo.ts`).
 
 ## Sending a beer
 

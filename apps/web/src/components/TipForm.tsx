@@ -30,6 +30,7 @@ import type { SendStatus } from "../send/evm";
 import { intervalWhileVisible } from "../visible";
 import { useWallets } from "../wallet/store";
 import { Beer, PRESET_MUGS } from "./Beer";
+import { beerPath } from "./BeerReceipt";
 import { HostBeer } from "./HostBeer";
 import { aDollars, dollars } from "./TipFeed";
 import { EvmWalletButtons, SolanaWalletButtons } from "./WalletButtons";
@@ -203,11 +204,17 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
         <a href={explorerTxUrl(phase.chain, NETWORK, phase.tx)} target="_blank" rel="noreferrer">
           View the transaction
         </a>
-        {recordable && (
-          <a className="button secondary" href={share} target="_blank" rel="noreferrer">
-            Share on X
-          </a>
-        )}
+        {/* Its own page and card exist once the beer is listed. Until then, share the jar. */}
+        {recordable &&
+          (record?.status === "confirmed" ? (
+            <a className="button secondary" href={beerPath(jar.slug, phase.chain, claimed.current?.tx ?? phase.tx)}>
+              Share your beer
+            </a>
+          ) : (
+            <a className="button secondary" href={share} target="_blank" rel="noreferrer">
+              Share on X
+            </a>
+          ))}
         <button className="button secondary" onClick={() => setPhase({ kind: "idle" })}>
           Buy another beer
         </button>

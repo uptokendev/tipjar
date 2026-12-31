@@ -1,8 +1,10 @@
 import { type Jar } from "@tipjar/core";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, type ReactNode } from "react";
+import { isChainKey, SITE_NAME, TESTNET_NOTE, FOOTER_NOTE, SITE_MAKER, type ChainKey } from "@tipjar/core";
 import { getJar } from "./api";
 import { Beer } from "./components/Beer";
+import { BeerReceipt } from "./components/BeerReceipt";
 import { EditGate } from "./components/EditGate";
 import { HeaderWallet } from "./components/HeaderWallet";
 import { JarEditor } from "./components/JarEditor";
@@ -20,11 +22,12 @@ type Route =
   | { kind: "mine" }
   | { kind: "preview"; jar: Jar }
   | { kind: "jar"; slug: string }
+  | { kind: "beer"; slug: string; chain: ChainKey; tx: string }
   | { kind: "edit"; slug: string }
   | { kind: "share"; slug: string }
   | { kind: "missing"; reason: string };
 
-function route(): Route {
+export function route(): Route {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { kind: "home" };
   if (path === "/new") return { kind: "new" };
@@ -36,10 +39,16 @@ function route(): Route {
       return { kind: "missing", reason: (e as Error).message };
     }
   }
-  const parts = path.slice(1).split("/").map((p) => decodeURIComponent(p).toLowerCase());
+  const raw = path.slice(1).split("/").map((p) => decodeURIComponent(p));
+  const parts = raw.map((p) => p.toLowerCase());
   if (parts.length === 1) return { kind: "jar", slug: parts[0]! };
   if (parts.length === 2 && parts[1] === "edit") return { kind: "edit", slug: parts[0]! };
   if (parts.length === 2 && parts[1] === "share") return { kind: "share", slug: parts[0]! };
+  // A Solana signature is case sensitive: the transaction is taken as written.
+  if (parts.length === 4 && parts[1] === "beer") {
+    const chain = parts[2]!;
+    return isChainKey(chain) ? { kind: "beer", slug: parts[0]!, chain, tx: raw[3]! } : { kind: "jar", slug: parts[0]! };
+  }
   return { kind: "missing", reason: "This page does not exist." };
 }
 
@@ -56,7 +65,8 @@ function Missing({ reason }: { reason: string }) {
 function LoadJar({ slug, children }: { slug: string; children: (jar: NonNullable<Awaited<ReturnType<typeof getJar>>>) => ReactNode }) {
   const q = useQuery({ queryKey: ["jar", slug], queryFn: () => getJar(slug), retry: 1 });
   if (q.isLoading) return <div className="card narrow muted">Loading…</div>;
-  if (q.error) return <div className="card narrow hint error">{(q.error as Error).message}</div>;
+  // A failed refresh keeps the jar that is already shown.
+  if (q.error && !q.data) return <div className="card narrow hint error">{(q.error as Error).message}</div>;
   if (!q.data) return <Missing reason={`There is no jar called "${slug}".`} />;
   return <>{children(q.data)}</>;
 }
@@ -68,12 +78,12 @@ export function App() {
   const host = useHostJar();
   return (
     <div className={`shell${embed ? " embed" : ""}`}>
-      {NETWORK === "testnet" && <div className="testnet-bar">Testnet. Beers here are paid with test coins with no value.</div>}
+      {NETWORK === "testnet" && <div className="testnet-bar">{TESTNET_NOTE}</div>}
       {!embed && (
         <header className="site-header">
           <a className="brand" href="/">
             <Beer size={32} />
-            <span>Buy me a beer</span>
+            <span>{SITE_NAME}</span>
           </a>
           <nav className="site-nav">
             <a className="my-jars" href="/mine">
@@ -92,6 +102,16 @@ export function App() {
         {r.kind === "mine" && <MyJars />}
         {r.kind === "preview" && <JarPage jar={r.jar} />}
         {r.kind === "jar" && <LoadJar slug={r.slug}>{(jar) => <JarPage jar={jar} walletsChangedAt={jar.walletsChangedAt} verified={jar.verified} burnProven={jar.burnProven} tipsAllowed={jar.tipsAllowed} ownerX={jar.ownerProof === "x" ? jar.ownerX : null} />}</LoadJar>}
+        {r.kind === "beer" && (
+          <LoadJar slug={r.slug}>
+            {(jar) => (
+              <>
+                <BeerReceipt jar={jar} chain={r.chain} tx={r.tx} />
+                <JarPage jar={jar} walletsChangedAt={jar.walletsChangedAt} verified={jar.verified} burnProven={jar.burnProven} tipsAllowed={jar.tipsAllowed} ownerX={jar.ownerProof === "x" ? jar.ownerX : null} />
+              </>
+            )}
+          </LoadJar>
+        )}
         {r.kind === "edit" && <LoadJar slug={r.slug}>{(jar) => <EditGate jar={jar} />}</LoadJar>}
         {r.kind === "share" && (
           <LoadJar slug={r.slug}>
@@ -115,9 +135,12 @@ export function App() {
             Buy me a beer is free and open source. There is no fee on any beer. Buying {host.name} a beer helps keep it running.
           </span>
         )}
-        <span>Beers go straight from your wallet to the project's wallet. This site never holds money.</span>
+        <span>{FOOTER_NOTE}</span>
         <span>
-          <a href={REPO_URL} target="_blank" rel="noreferrer">Open source</a> · by MemeWarzone
+          <a href={REPO_URL} target="_blank" rel="noreferrer">Open source</a> · by{" "}
+          <a href={SITE_MAKER.url} target="_blank" rel="noreferrer">
+            {SITE_MAKER.name}
+          </a>
           {host && (
             <>
               {" · "}

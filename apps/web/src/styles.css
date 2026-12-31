@@ -201,6 +201,13 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--in
 .hero-mug { width: 320px; height: 320px; flex: none; border-radius: 50%; background: #ffd56e; display: grid; place-items: center; }
 .home-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
 
+/* Questions and the receipt of one beer */
+.faq h3 { font-size: 1.0625rem; margin: 1rem 0 0.25rem; }
+.faq p { color: var(--soft); overflow-wrap: anywhere; }
+.home-cards ul { margin: 0; padding-left: 1.1rem; }
+.beer-receipt h2 { margin-bottom: 0.5rem; }
+.beer-receipt .tip-message { font-size: 1.125rem; }
+
 /* Share */
 .page-intro h1 { font-size: 3rem; letter-spacing: -0.03em; }
 .page-intro p { font-size: 1.125rem; color: var(--soft); margin-bottom: 0.25rem; }

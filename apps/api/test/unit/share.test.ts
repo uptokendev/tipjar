@@ -119,11 +119,13 @@ describe("link preview tags", () => {
     expect(coinPage).toContain("Beers for My Project open once the owner of its coin is confirmed");
   });
 
-  it("keeps the generic tags for unknown and reserved names, and touches nothing without markers", async () => {
+  it("keeps the generic card for pages that are not a jar, and touches nothing without markers", async () => {
     await makeJar();
     const app = await web();
     for (const path of ["/", "/nobody", "/new", "/my-project/edit"]) {
-      expect(await (await app.request(path)).text(), path).toBe(INDEX.replace('content="/og/default.png"', 'content="https://buymeabeer.xyz/og/default.png"'));
+      const html = await (await app.request(path)).text();
+      expect(html, path).toContain('<meta property="og:image" content="https://buymeabeer.xyz/og/default.png">');
+      expect(html, path).not.toContain("My Project");
     }
     expect(await (await app.request("/og")).text()).toContain('content="https://buymeabeer.xyz/og/default.png"');
     const plain = await web("<!doctype html><title>Plain</title>");

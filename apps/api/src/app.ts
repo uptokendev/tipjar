@@ -21,6 +21,7 @@
  *   GET  /api/tokens/:chain/:address           a Buy & burn token: symbol, decimals, honeypot check
  *   GET  /badge/:slug.svg             README badge
  *   GET  /og/:slug.png                link preview picture (default.png: the generic one)
+ *   GET  /og/beer/:chain/:tx.png      link preview picture of one listed beer
  *
  * Money never passes through here. The worst a bug could do is point a jar at the
  * wrong wallet, so every rule below is about who may set a receiving address.
@@ -193,7 +194,7 @@ export function createApp(deps: AppDeps) {
   const now = deps.now ?? (() => new Date());
   const limiter = deps.limiter ?? new RateLimiter();
   const rpcProxy = deps.rpcProxy ?? createRpcProxy({ network: config.network, overrides: config.rpcOverrides });
-  const share = deps.share ?? createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now, xLinks: deps.xLinks });
+  const share = deps.share ?? createShare({ db, tips, verifications, publicUrl: config.publicUrl, network: config.network, webOrigins: config.webOrigins, now, xLinks: deps.xLinks });
   const app = new Hono();
 
   app.use(
@@ -205,6 +206,11 @@ export function createApp(deps: AppDeps) {
       maxAge: 600,
     }),
   );
+  // API answers are data, not pages: a crawler may read them (robots.txt) but not list them.
+  app.use("/api/*", async (c, next) => {
+    await next();
+    c.header("x-robots-tag", "noindex");
+  });
   const smallBody = bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ error: "Request too large" }, 413) });
   app.use("/api/*", (c, next) => (c.req.path === "/api/logos" ? next() : smallBody(c, next))); // /api/logos has its own cap
 
@@ -829,6 +835,16 @@ export function createApp(deps: AppDeps) {
     return c.body(new Uint8Array(png));
   });
   app.get("/logos/*", (c) => c.json({ error: "Not found" }, 404));
+
+  app.get("/og/beer/:chain/:file", async (c) => {
+    limit(c, "og", 240, 60_000);
+    const file = c.req.param("file"); // a Solana signature is case sensitive
+    const png = file.endsWith(".png") ? await share.beerPng(c.req.param("chain").toLowerCase(), file.slice(0, -4)) : null;
+    c.header("content-type", "image/png");
+    c.header("x-content-type-options", "nosniff");
+    c.header("cache-control", png ? "public, max-age=300" : "public, max-age=60");
+    return c.body(png ?? (await share.defaultPng()), png ? 200 : 404);
+  });
 
   app.get("/og/:file", async (c) => {
     limit(c, "og", 240, 60_000);

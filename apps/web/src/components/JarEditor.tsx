@@ -4,6 +4,7 @@
  * signature from a wallet that is on it now.
  */
 import {
+  ADD_PROJECT,
   CHAIN_KEYS,
   EVM_CHAIN_KEYS,
   isReservedSlug,
@@ -417,6 +418,11 @@ export function JarEditor(props: Props) {
     <div className="editor">
       <div className="card shadow">
         <h1>{props.mode === "create" ? "Make your own jar" : `Change ${initial!.name}`}</h1>
+        {props.mode === "create" && (
+          <p className="muted">
+            {ADD_PROJECT} <code>{window.location.host}/your-project</code>.
+          </p>
+        )}
         {props.mode === "edit" && (
           <p className="muted">
             One wallet that is on this jar now approves the change. A wallet you add signs once too. If you change a receiving wallet,

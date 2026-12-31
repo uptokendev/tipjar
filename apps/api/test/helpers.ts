@@ -161,7 +161,7 @@ export async function setup(
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x2a" }));
     }) as unknown as typeof fetch,
   });
-  const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now: clock.now, fetchLogo: opts.fetchLogo, xLinks: xCheck.links });
+  const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, network: config.network, webOrigins: config.webOrigins, now: clock.now, fetchLogo: opts.fetchLogo, xLinks: xCheck.links });
   const app = createApp({
     xOwner: xCheck.owner,
     xApprovals: xCheck.approvals,

@@ -284,9 +284,18 @@ function clamp(s: string, st: Style, column: number, max: number): string[] {
 export function beerCardSvg(beer: CardBeer, host: string): string {
   const jarName = drawable(beer.jarName, beer.slug);
   const who = beer.who ? drawable(beer.who, "Someone") : null;
-  const line = beerLine({ who, jarName, usdCents: beer.usdCents, ...(beer.burnSymbol !== undefined ? { burnSymbol: beer.burnSymbol && drawable(beer.burnSymbol, "tokens") } : {}) });
-  // "a $5 beer" stays on one line.
-  const heading = fitHeading(line.replace(/ (an?) (\$\S+) beer$/, "\u00a0$1\u00a0$2\u00a0beer"), COLUMN);
+  const symbol = beer.burnSymbol && drawable(beer.burnSymbol, "tokens");
+  const headingFor = (name: string) => {
+    const line = beerLine({ who, jarName: name, usdCents: beer.usdCents, ...(beer.burnSymbol !== undefined ? { burnSymbol: symbol } : {}) });
+    // "a $5 beer" stays on one line.
+    return fitHeading(line.replace(/ (an?) (\$\S+) beer$/, "\u00a0$1\u00a0$2\u00a0beer"), COLUMN);
+  };
+  // Too long for three lines: the jar's name gives way, so the amount is always on the card.
+  let heading = headingFor(jarName);
+  for (const letters = Array.from(jarName); heading.lines.at(-1)!.endsWith("…") && letters.length > 8; ) {
+    letters.pop();
+    heading = headingFor(`${letters.join("").trimEnd()}…`);
+  }
   const quoted = beer.message ? drawable(beer.message, "") : "";
   const messageStyle: Style = { family: BODY, weight: 600, size: 30 };
   const message = quoted ? clamp(`“${quoted}”`, messageStyle, COLUMN, 3) : [];

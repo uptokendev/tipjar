@@ -52,7 +52,7 @@ export function faq(network: Network): Faq[] {
     },
     {
       q: "How do I buy a beer?",
-      a: `Open the project's jar, pick an amount from ${formatCents(MIN_TIP_CENTS)} to ${formatCents(MAX_TIP_CENTS)} and a network, connect a wallet and approve one transfer. You can add a name and a message.`,
+      a: `Open the project's jar, pick an amount from ${dollars(MIN_TIP_CENTS)} to ${dollars(MAX_TIP_CENTS)} and a network, connect a wallet and approve one transfer. You can add a name and a message.`,
     },
     {
       q: "Which chains and coins work?",

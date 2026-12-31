@@ -267,6 +267,12 @@ describe("one beer", () => {
     expect(s.checks.length).toBe(reads);
   });
 
+  it("shortens a long name, never the amount", () => {
+    const card = beerCardSvg({ slug: "long-one", jarName: "The Extraordinarily Long Named Community Project Of Everything", logo: null, who: "A supporter with a long name ok", usdCents: 800_000, message: null, chainName: "Base", symbol: "USDC" }, "x.y");
+    expect(card).toContain("$8,000\u00a0beer");
+    expect(card).toContain("…");
+  });
+
   it("says what a Buy & burn did, and keeps long text inside the card", () => {
     const card = beerCardSvg({ slug: "w".repeat(40), jarName: "W".repeat(60), logo: null, who: "M".repeat(32), usdCents: 500, burnSymbol: "BEER", message: "m".repeat(140), chainName: "Robinhood Chain", symbol: "ETH" }, "buymeabeer.xyz");
     expect(card).toContain("ETH on Robinhood Chain");

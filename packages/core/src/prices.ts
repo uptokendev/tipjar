@@ -34,7 +34,17 @@ export const CHAINLINK_FEEDS: Record<PriceSymbol, ChainlinkFeed> = {
 export const PRICE_FEED_DECIMALS = 8;
 /** Extra time allowed past the heartbeat before a price counts as stale. */
 export const STALE_MARGIN_SECONDS = 3_600;
-export const DEFAULT_PRICE_RPC = "https://ethereum-rpc.publicnode.com";
+/**
+ * Public Ethereum mainnet RPCs that answer a browser (CORS) and read the price feeds, best first.
+ * One alone is not enough: publicnode started answering browsers with a Cloudflare challenge.
+ */
+export const PUBLIC_PRICE_RPCS = [
+  "https://eth.drpc.org",
+  "https://cloudflare-eth.com",
+  "https://mainnet.gateway.tenderly.co",
+  "https://ethereum-rpc.publicnode.com",
+] as const;
+export const DEFAULT_PRICE_RPC: string = PUBLIC_PRICE_RPCS[0];
 
 export const AGGREGATOR_ABI = parseAbi([
   "function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",

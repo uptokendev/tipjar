@@ -1,11 +1,12 @@
-import { CHAINS, DEFAULT_PRICE_RPC, fetchPrices, type ChainKey, type PriceSymbol, type UsdPrice } from "@tipjar/core";
+import { CHAINS, fetchPrices, type ChainKey, type PriceSymbol, type UsdPrice } from "@tipjar/core";
 import { useQuery } from "@tanstack/react-query";
-import { createPublicClient, http } from "viem";
+import { createPublicClient, fallback, http } from "viem";
+import { PRICE_RPCS } from "../config";
 
-const PRICE_RPC = (import.meta.env.VITE_PRICE_RPC as string | undefined) || DEFAULT_PRICE_RPC;
-
-/** One client for the life of the page, not a new one every minute. */
-const priceClient = createPublicClient({ transport: http(PRICE_RPC, { batch: true, timeout: 15_000 }) });
+/** One client for the life of the page, not a new one every minute. An RPC that fails hands over to the next. */
+const priceClient = createPublicClient({
+  transport: fallback(PRICE_RPCS.map((url) => http(url, { batch: true, timeout: 8_000, retryCount: 0 })), { retryCount: 0 }),
+});
 
 /** Native coin prices for the given chains (Chainlink on Ethereum), refreshed every 60 seconds. */
 export function usePrices(chains: ChainKey[]) {

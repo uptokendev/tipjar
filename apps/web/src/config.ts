@@ -1,4 +1,4 @@
-import { CHAINS, EVM_CHAIN_KEYS, SLUG_RE, networkInfo, rpcUrl, type ChainKey, type Network } from "@tipjar/core";
+import { CHAINS, EVM_CHAIN_KEYS, PUBLIC_PRICE_RPCS, SLUG_RE, networkInfo, rpcUrl, type ChainKey, type Network } from "@tipjar/core";
 import { defineChain, type Chain } from "viem";
 import { API_URL } from "./api";
 
@@ -22,6 +22,16 @@ const RPC_PROXY = import.meta.env.VITE_RPC_PROXY === "1";
 
 export const rpcFor = (chain: ChainKey) =>
   RPC_OVERRIDES[chain] || (RPC_PROXY ? `${API_URL}/api/rpc/${chain}` : rpcUrl(chain, NETWORK, RPC_OVERRIDES));
+
+/**
+ * Where the page reads Chainlink prices (Ethereum mainnet), tried in this order. VITE_PRICE_RPC
+ * alone when set. On mainnet the instance's own Ethereum RPC comes first, the one the server
+ * checks native tips with; then the public ones. On testnet Ethereum is Sepolia, without these
+ * feeds, so only the public mainnet RPCs.
+ */
+export const PRICE_RPCS: string[] = import.meta.env.VITE_PRICE_RPC
+  ? [import.meta.env.VITE_PRICE_RPC as string]
+  : [...new Set([...(NETWORK === "mainnet" ? [rpcFor("ethereum")] : []), ...PUBLIC_PRICE_RPCS])];
 
 /** viem chain definitions built from the core chain list, so there is one source of truth. */
 export const VIEM_CHAINS = Object.fromEntries(

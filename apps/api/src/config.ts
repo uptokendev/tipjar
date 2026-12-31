@@ -18,6 +18,8 @@ export interface Config {
   ownerRegistryUrl?: string;
   /** Sign in with X, for the coin owner check (xowner.ts). Unset (no X_CLIENT_ID): the X check is off. */
   x?: XAppConfig;
+  /** Opens GET /api/admin/stats. Unset (no ADMIN_STATS_TOKEN): the route answers 404. */
+  adminStatsToken?: string;
 }
 
 function xApp(env: NodeJS.ProcessEnv, publicUrl: string): XAppConfig | undefined {
@@ -32,6 +34,13 @@ function xApp(env: NodeJS.ProcessEnv, publicUrl: string): XAppConfig | undefined
   }
   const bearerToken = env.X_BEARER_TOKEN?.trim();
   return { clientId, clientSecret, redirectUri: `${url.origin}${X_CALLBACK_PATH}`, ...(bearerToken ? { bearerToken } : {}) };
+}
+
+function adminToken(value: string | undefined): string | undefined {
+  const token = value?.trim();
+  if (!token) return undefined;
+  if (token.length < 32) throw new Error("ADMIN_STATS_TOKEN must be at least 32 random characters");
+  return token;
 }
 
 function ownerRegistryUrl(value: string | undefined, network: Network): string | undefined {
@@ -70,8 +79,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const registry = ownerRegistryUrl(env.OWNER_REGISTRY_URL, network);
   const publicUrl = env.PUBLIC_URL ? new URL(env.PUBLIC_URL).origin : webOrigins[0]!;
   const x = xApp(env, publicUrl);
+  const adminStatsToken = adminToken(env.ADMIN_STATS_TOKEN);
   return {
     network,
+    ...(adminStatsToken ? { adminStatsToken } : {}),
     ...(registry ? { ownerRegistryUrl: registry } : {}),
     ...(x ? { x } : {}),
     webOrigins,

@@ -21,6 +21,8 @@
  *   GET  /api/tokens/:chain/:address           a Buy & burn token: symbol, decimals, honeypot check
  *   GET  /badge/:slug.svg             README badge
  *   GET  /og/:slug.png                link preview picture (default.png: the generic one)
+ *   POST /api/events                  analytics: what the page reports (analytics.ts)
+ *   GET  /api/admin/stats             analytics numbers, with ADMIN_STATS_TOKEN only
  *
  * Money never passes through here. The worst a bug could do is point a jar at the
  * wrong wallet, so every rule below is about who may set a receiving address.
@@ -36,7 +38,7 @@
  * signed in and approved the jar (xowner.ts).
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   buildProofMessage,
   CHAINS,
@@ -68,6 +70,7 @@ import {
   type ProofKind,
   walletsIntent,
 } from "@tipjar/core";
+import { createAnalytics, EVENT_MAX_BYTES, EventError, isBot, parseEvent, statsRange, type Analytics } from "./analytics.js";
 import { badgeSvg, compactUsd } from "./badge.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -109,7 +112,7 @@ import { lapseChangedLink, type XLinkRow, type XLinks } from "./xlink.js";
 import { clearSignInCookie } from "./xauth.js";
 
 export class ApiError extends Error {
-  constructor(public status: 400 | 403 | 404 | 409 | 415 | 429 | 503, message: string) {
+  constructor(public status: 400 | 401 | 403 | 404 | 409 | 415 | 429 | 503, message: string) {
     super(message);
   }
 }
@@ -132,6 +135,8 @@ export interface AppDeps {
   xApprovals?: XApprovals;
   /** The X badge of jars without a coin (X_BEARER_TOKEN set). */
   xLinks?: XLinks;
+  /** Pass the same one as the cleanup job. */
+  analytics?: Analytics;
 }
 
 interface ProofInput {
@@ -194,6 +199,7 @@ export function createApp(deps: AppDeps) {
   const limiter = deps.limiter ?? new RateLimiter();
   const rpcProxy = deps.rpcProxy ?? createRpcProxy({ network: config.network, overrides: config.rpcOverrides });
   const share = deps.share ?? createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, now, xLinks: deps.xLinks });
+  const analytics = deps.analytics ?? createAnalytics({ db, now, verifications, xLinks: deps.xLinks });
   const app = new Hono();
 
   app.use(
@@ -239,9 +245,53 @@ export function createApp(deps: AppDeps) {
     ) {
       return c.json({ error: err.message }, 400);
     }
+    if (err instanceof EventError) return c.json({ error: `Bad event: ${err.message}` }, 400);
     if (err instanceof SyntaxError) return c.json({ error: "Body must be JSON" }, 400);
     console.error(err);
     return c.json({ error: "Something went wrong on our side" }, 500);
+  });
+
+  // How often link preview pictures are fetched (crawlers included: they are what shows a card).
+  // Wraps every /og/ route; a failed count never touches the picture.
+  app.use("/og/*", async (c, next) => {
+    await next();
+    if (c.req.method !== "GET" || c.res.status !== 200) return;
+    const path = c.req.path.toLowerCase();
+    const kind = path.startsWith("/og/beer/") ? "beer" : path === "/og/default.png" ? "default" : "jar";
+    await analytics.countCard(kind).catch((e) => console.error("card count", e));
+  });
+
+  // What the page reports about its own visit. Public, so: this site's pages only, small,
+  // rate limited, every field checked (analytics.ts). Bots are answered and not counted.
+  const ownHosts = [config.publicUrl, ...config.webOrigins].map((o) => new URL(o).hostname.replace(/^www\./, ""));
+  app.post("/api/events", bodyLimit({ maxSize: EVENT_MAX_BYTES, onError: (c) => c.json({ error: "Request too large" }, 413) }), async (c) => {
+    const origin = c.req.header("origin");
+    if (!origin || !config.webOrigins.includes(origin)) throw new ApiError(403, "Unknown site");
+    const ua = c.req.header("user-agent") ?? "";
+    if (isBot(ua)) return c.body(null, 204);
+    limit(c, "events", 120, 60_000);
+    limit(c, "events-day", 5_000, 24 * 60 * 60_000);
+    // All visitors together: the most a day of made-up events can add to the database.
+    if (!limiter.take("events-all", 500_000, 24 * 60 * 60_000)) throw new ApiError(429, "Too many requests");
+    // sendBeacon posts the JSON as text, so the content type is not looked at.
+    const event = parseEvent(JSON.parse(await c.req.text()), ownHosts);
+    const country = config.trustProxy ? c.req.header("cf-ipcountry") : undefined;
+    await analytics.record(event, { ip: clientIp(c), ua, country });
+    return c.body(null, 204);
+  });
+
+  // For the operator's own dashboard. Without ADMIN_STATS_TOKEN the route does not exist.
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  app.get("/api/admin/stats", async (c) => {
+    if (!config.adminStatsToken) return c.json({ error: "Not found" }, 404);
+    limit(c, "stats", 60, 60_000);
+    c.header("cache-control", "private, no-store");
+    const given = /^Bearer (.+)$/.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+    // Digests have one length, so the comparison takes the same time for any guess.
+    if (!timingSafeEqual(digest(given), digest(config.adminStatsToken))) throw new ApiError(401, "Wrong token");
+    const range = statsRange(c.req.query("from"), c.req.query("to"), now());
+    if (!range) throw new ApiError(400, "from and to must be days (YYYY-MM-DD), from first, at most 400 days");
+    return c.json(await analytics.stats(range));
   });
 
   // xSignIn: "Prove with X" is set up here (X_CLIENT_ID); the jar editor only mentions it then.

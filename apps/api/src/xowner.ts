@@ -199,7 +199,12 @@ export function createXOwner(deps: {
 
   async function callback(params: { code?: string; state?: string; error?: string }, cookieHeader: string | undefined): Promise<{ location: string; cookie: string }> {
     const cookie = clearSignInCookie();
-    const done = (slug: string | undefined, result: XResult, extra?: Record<string, string>) => ({ location: to(slug, result, extra), cookie });
+    const done = (slug: string | undefined, result: XResult, extra?: Record<string, string>) => {
+      // Every way a sign-in ends, so a project that says "I signed in" can be answered from the logs.
+      // Only the result, the jar and what the result page shows (an X username at most): never a code or token.
+      if (result !== "approved") console.log("x sign-in result", JSON.stringify({ jar: slug ?? null, result, ...(extra ?? {}) }));
+      return { location: to(slug, result, extra), cookie };
+    };
     const state = typeof params.state === "string" && params.state.length <= 300 ? params.state : undefined;
     const sealed = readCookie(cookieHeader, X_COOKIE);
     if (!sealed) return done(slugOf(state), "no_cookie");

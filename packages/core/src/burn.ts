@@ -52,7 +52,7 @@ export const JUPITER_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 export const MEMO_PROGRAM = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 /** Wallets (Phantom, Solflare) may add Lighthouse assertions; they check state and move nothing. */
-export const LIGHTHOUSE_PROGRAM = "L2TExMFKdjpN9kozasaurPtfVSDY9h5kjDBDvwjk3oBd";
+export const LIGHTHOUSE_PROGRAM = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
 /** Most the priority fee of a Solana Buy & burn may cost the tipper (0.001 SOL). */
 export const MAX_PRIORITY_FEE_LAMPORTS = 1_000_000n;
 /** Slippage for every Buy & burn: what is burned is the minimum this still guarantees. */

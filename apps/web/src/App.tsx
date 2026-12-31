@@ -1,8 +1,10 @@
 import { type Jar } from "@tipjar/core";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, type ReactNode } from "react";
+import { askAgain } from "./analytics";
 import { getJar } from "./api";
 import { Beer } from "./components/Beer";
+import { ConsentBar } from "./components/ConsentBar";
 import { EditGate } from "./components/EditGate";
 import { HeaderWallet } from "./components/HeaderWallet";
 import { JarEditor } from "./components/JarEditor";
@@ -12,12 +14,14 @@ import { useHostJar } from "./components/HostBeer";
 import { previewJar } from "./jars";
 import { Home } from "./pages/Home";
 import { MyJars } from "./pages/MyJars";
+import { Privacy } from "./pages/Privacy";
 import { JarPage } from "./pages/JarPage";
 
 type Route =
   | { kind: "home" }
   | { kind: "new" }
   | { kind: "mine" }
+  | { kind: "privacy" }
   | { kind: "preview"; jar: Jar }
   | { kind: "jar"; slug: string }
   | { kind: "edit"; slug: string }
@@ -29,6 +33,7 @@ function route(): Route {
   if (path === "/") return { kind: "home" };
   if (path === "/new") return { kind: "new" };
   if (path === "/mine") return { kind: "mine" };
+  if (path === "/privacy") return { kind: "privacy" };
   if (path === "/preview") {
     try {
       return { kind: "preview", jar: previewJar(new URLSearchParams(window.location.search)) };
@@ -90,6 +95,7 @@ export function App() {
         {r.kind === "home" && <Home />}
         {r.kind === "new" && <JarEditor mode="create" />}
         {r.kind === "mine" && <MyJars />}
+        {r.kind === "privacy" && <Privacy />}
         {r.kind === "preview" && <JarPage jar={r.jar} />}
         {r.kind === "jar" && <LoadJar slug={r.slug}>{(jar) => <JarPage jar={jar} walletsChangedAt={jar.walletsChangedAt} verified={jar.verified} burnProven={jar.burnProven} tipsAllowed={jar.tipsAllowed} ownerX={jar.ownerProof === "x" ? jar.ownerX : null} />}</LoadJar>}
         {r.kind === "edit" && <LoadJar slug={r.slug}>{(jar) => <EditGate jar={jar} />}</LoadJar>}
@@ -125,7 +131,14 @@ export function App() {
             </>
           )}
         </span>
+        <span className="footer-privacy">
+          <a href="/privacy">Privacy</a> ·{" "}
+          <button type="button" className="link" onClick={askAgain}>
+            Analytics choice
+          </button>
+        </span>
       </footer>
+      <ConsentBar />
     </div>
   );
 }

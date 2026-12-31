@@ -35,8 +35,23 @@ const write = (key: string, value: string | null) => {
 
 const stored = read(CHOICE_KEY);
 let choice: Choice | null = stored === "yes" || stored === "no" ? stored : null;
-/** The bar is open: no choice yet, or the footer link reopened it. */
-let asking = choice === null;
+/**
+ * The small window a website's button opens, only to pay. embed.js names it "tipjar_<jar>", which
+ * stays when a link in it drops ?embed.
+ */
+function inButtonWindow(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).has("embed") || window.name.startsWith("tipjar_");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The bar is open: no choice yet, or the footer link reopened it. Not asked in the button's
+ * window: without an earlier choice on this site, the visit there is counted as unanswered.
+ */
+let asking = choice === null && !inButtonWindow();
 let memoryId: string | null = null;
 
 let state = { choice, asking };
@@ -49,7 +64,8 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
-export const useConsent = () => useSyncExternalStore(subscribe, () => state);
+export const consentState = () => state;
+export const useConsent = () => useSyncExternalStore(subscribe, consentState);
 
 export function askAgain() {
   asking = true;

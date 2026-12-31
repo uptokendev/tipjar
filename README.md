@@ -539,6 +539,8 @@ visitor can be counted. **No, or no answer,** keeps nothing for counting: the se
 hash of IP address and user agent with a salt that changes every UTC day, and deletes the old
 salt. The IP address and user agent are never stored. `/privacy` tells visitors this, and the
 footer link "Analytics choice" changes the choice.
+The bar is not shown in the small window a website button opens: a choice made on the site is
+followed there, and without one the visit is counted as No.
 
 Counted: page views (transaction ids and query strings removed, `utm_*` kept), the referring
 domain, seconds on screen, phone / tablet / computer, browser name, country (only when

@@ -310,5 +310,3 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--in
 .footer .link { font-weight: 400; }
 .privacy h2 { font-size: 1.2rem; margin: 1.25rem 0 0.5rem; }
 .privacy ul { margin: 0; padding-left: 1.2rem; }
-.embed .footer span + span.footer-privacy { display: inline; }
-.embed .consent-bar { font-size: 0.8125rem; }

@@ -611,7 +611,7 @@ JavaScript, so never put a secret in one.
 
 Outside Docker the website also reads `VITE_API_URL` (only when the API is on another origin),
 `VITE_RPC_<CHAIN>` (overrides the proxy for one chain) and `VITE_PRICE_RPC` (browser price
-reads, a public Ethereum RPC by default). See `apps/web/.env.example`. The Dockerfile does not
+reads; by default the instance's own Ethereum RPC on mainnet, then a list of public ones). See `apps/web/.env.example`. The Dockerfile does not
 pass these three through.
 
 ### WalletConnect project ID

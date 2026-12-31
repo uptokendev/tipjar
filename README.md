@@ -867,6 +867,11 @@ a frame when the API serves them.
 **Who can change a jar:** through the site and API, only someone who can sign with a wallet on
 it. There is no admin route. Whoever runs the database can edit it directly.
 
+**The database is for the server only.** Every start turns on row level security for each table
+the server's database role owns (with no policies) and takes all rights on this schema from the
+roles `anon` and `authenticated`, when they exist. On Supabase that closes the Data API, so the
+project's anon key reads and writes nothing. The server owns its tables and is not bound by it.
+
 **What is stored:** jar details and receiving addresses; signed messages and signatures; beer
 records (transaction ID, sender address, amount, name, message); uploaded logos; verification
 results; owner registry answers; X approvals (account ID and username, also written to the

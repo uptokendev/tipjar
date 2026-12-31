@@ -60,5 +60,45 @@ export async function migrate(db: Db, dir = MIGRATIONS_DIR): Promise<string[]> {
     });
     applied.push(name);
   }
+  await lockDown(db);
   return applied;
+}
+
+/**
+ * Only this server reads and writes its tables. On Supabase the same database is also served
+ * through its Data API to the roles `anon` and `authenticated`, and a table without row level
+ * security is open to anyone holding the project's anon key. Run after every migrate, so a table
+ * added later is covered too:
+ * - row level security on for every table this role owns, with no policies: other roles see no
+ *   rows. The owner (this server) is not bound by it, as long as it is not forced.
+ * - every grant to `anon` and `authenticated` on this schema's tables, sequences and functions
+ *   taken away, now and for objects this role creates later.
+ * On a plain Postgres without those roles only the first part runs.
+ */
+export const LOCK_DOWN_SQL = `
+do $lock$
+declare
+  t record;
+  r text;
+begin
+  for t in select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+           where n.nspname = current_schema() and c.relkind in ('r', 'p') and pg_get_userbyid(c.relowner) = current_user
+             and not c.relrowsecurity loop
+    execute format('alter table %I.%I enable row level security', current_schema(), t.relname);
+  end loop;
+  foreach r in array array['anon', 'authenticated'] loop
+    if exists (select 1 from pg_roles where rolname = r) then
+      execute format('revoke all on all tables in schema %I from %I', current_schema(), r);
+      execute format('revoke all on all sequences in schema %I from %I', current_schema(), r);
+      execute format('revoke all on all functions in schema %I from %I', current_schema(), r);
+      execute format('alter default privileges in schema %I revoke all on tables from %I', current_schema(), r);
+      execute format('alter default privileges in schema %I revoke all on sequences from %I', current_schema(), r);
+      execute format('alter default privileges in schema %I revoke all on functions from %I', current_schema(), r);
+    end if;
+  end loop;
+end
+$lock$;`;
+
+export async function lockDown(db: Db): Promise<void> {
+  await db.exec(LOCK_DOWN_SQL);
 }

@@ -1,4 +1,4 @@
-import { explorerAddressUrl, jarChains, jarCoin, networkInfo, type Jar } from "@tipjar/core";
+import { explorerAddressUrl, jarChains, jarCoin, networkInfo, takesBeersOn, type Jar } from "@tipjar/core";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Beer } from "../components/Beer";
@@ -177,6 +177,11 @@ export function JarPage({
       <div className="jar-rest">
         {jar.slug !== "preview" && <TipFeed slug={jar.slug} />}
         <div className="card small muted wallets">
+          {((!ownerPending && chains.length > 0) || jar.burn) && (
+            <div>
+              {[!ownerPending && chains.length > 0 ? takesBeersOn(chains, NETWORK) : "", jar.burn ? `Buy & burn on ${networkInfo(jar.burn.chain, NETWORK).name}.` : ""].filter(Boolean).join(" ")}
+            </div>
+          )}
           <div>Wallets of this jar:</div>
           {jar.slug !== "preview" && !verified?.some((v) => v.kind !== "x") && (
             <div>This jar is not linked to a website or GitHub repo yet. If you know the project, check these addresses with them before you buy a beer.</div>

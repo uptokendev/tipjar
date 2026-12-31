@@ -20,6 +20,7 @@ import { deleteUnusedLogos } from "./store.js";
 import { serveWeb } from "./web.js";
 import { createOwnerRegistry, dbOwnerStore } from "./owners.js";
 import { createXCheck } from "./xowner.js";
+import { createAnalytics } from "./analytics.js";
 
 const config = loadConfig();
 const db = openPglite(process.env.PGLITE_DIR || undefined);
@@ -51,8 +52,9 @@ const tips = createTipService({
   network: config.network,
   now: () => new Date(),
 });
-const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, webOrigins: config.webOrigins, xLinks: xCheck.links });
-const app = createApp({ db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share, xOwner: xCheck.owner, xApprovals: xCheck.approvals, xLinks: xCheck.links });
+const share = createShare({ db, tips, verifications, publicUrl: config.publicUrl, network: config.network, webOrigins: config.webOrigins, xLinks: xCheck.links });
+const analytics = createAnalytics({ db, now: () => new Date(), verifications, xLinks: xCheck.links });
+const app = createApp({ analytics, db, config, evmVerifier: rpcEvmVerifier(config.network, config.rpcOverrides), tips, verifications, tokens, share, xOwner: xCheck.owner, xApprovals: xCheck.approvals, xLinks: xCheck.links });
 // WEB_DIST: serve the built web app too, as the real server does.
 if (process.env.WEB_DIST) await serveWeb(app, process.env.WEB_DIST, share);
 // Claims whose tab was closed before the chain confirmed them.
@@ -84,6 +86,10 @@ const xRecheck = setInterval(() => {
     .catch((e) => console.error("x approval recheck", e))
     .finally(() => (xChecking = false));
 }, 60_000);
+// Analytics: daily totals of ended days, then events older than 13 months and old salts go.
+const analyticsCleanup = () => analytics.cleanup().catch((e) => console.error("analytics cleanup", e));
+void analyticsCleanup();
+const analyticsTimer = setInterval(analyticsCleanup, 60 * 60_000);
 // Uploaded logos no jar uses, after a day.
 const logoCleanup = setInterval(() => {
   deleteUnusedLogos(db, new Date()).catch((e) => console.error("logo cleanup", e));

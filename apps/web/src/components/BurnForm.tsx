@@ -27,6 +27,7 @@ import {
 } from "@tipjar/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { track } from "../analytics";
 import { claimTip, getTipStatus, getTokenInfo, type TipStatus } from "../api";
 import { NETWORK } from "../config";
 import { usePrices } from "../hooks/usePrices";
@@ -35,6 +36,7 @@ import type { SendStatus } from "../send/evm";
 import { intervalWhileVisible } from "../visible";
 import { useWallets } from "../wallet/store";
 import { Beer, PRESET_MUGS } from "./Beer";
+import { beerPath } from "./BeerReceipt";
 import { HostBeer } from "./HostBeer";
 import { compactUnits, dollars } from "./TipFeed";
 import { EvmWalletButtons, SolanaWalletButtons } from "./WalletButtons";
@@ -145,9 +147,11 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
     setPhase({ kind: "busy", status: "checking" });
     setRecord(null);
     claimed.current = null;
+    track("beer_started", { chain, asset: asset.symbol });
     try {
       const onStatus = (status: SendStatus) => setPhase({ kind: "busy", status });
       const onSent = (tx: string) => {
+        track("beer_sent", { chain, asset: asset.symbol, usdCents: Number(cents), slug });
         claimed.current = { tx, name: text.name, message: text.message };
         setRecord({ status: "unknown" });
         claimTip({ slug, chain, tx, kind: "burn", name: text.name, message: text.message })
@@ -196,6 +200,11 @@ export function BurnForm({ slug, burn, proven, jarName }: { slug: string; burn: 
         <a href={explorerTxUrl(chain, NETWORK, phase.tx)} target="_blank" rel="noreferrer">
           View the transaction
         </a>
+        {record?.status === "confirmed" && (
+          <a className="button secondary" href={beerPath(slug, chain, claimed.current?.tx ?? phase.tx)} onClick={() => track("share_click", { what: "beer" })}>
+            Share your burn
+          </a>
+        )}
         <button className="button secondary" onClick={() => setPhase({ kind: "idle" })}>
           Burn more
         </button>

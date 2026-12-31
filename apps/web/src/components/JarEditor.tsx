@@ -4,6 +4,7 @@
  * signature from a wallet that is on it now.
  */
 import {
+  ADD_PROJECT,
   CHAIN_KEYS,
   EVM_CHAIN_KEYS,
   isReservedSlug,
@@ -26,6 +27,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { missingSignatures, type WalletRef } from "../approval";
+import { track } from "../analytics";
 import { checkSlug, createChallenge, createJar, getTokenInfo, LOGO_MAX_BYTES, updateJar, uploadLogo, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
@@ -233,6 +235,7 @@ export function JarEditor(props: Props) {
     try {
       if (props.mode === "create") {
         const made = await createJar(jar, send);
+        track("jar_created");
         // The page stays as it is; a reload now opens the jar's settings, not an empty form.
         window.history.replaceState(null, "", `/${made.slug}/edit${window.location.search}`);
         setCreated(made);
@@ -417,6 +420,11 @@ export function JarEditor(props: Props) {
     <div className="editor">
       <div className="card shadow">
         <h1>{props.mode === "create" ? "Make your own jar" : `Change ${initial!.name}`}</h1>
+        {props.mode === "create" && (
+          <p className="muted">
+            {ADD_PROJECT} <code>{window.location.host}/your-project</code>.
+          </p>
+        )}
         {props.mode === "edit" && (
           <p className="muted">
             One wallet that is on this jar now approves the change. A wallet you add signs once too. If you change a receiving wallet,

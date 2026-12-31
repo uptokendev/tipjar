@@ -15,11 +15,13 @@ The repo and packages are named `tipjar`. MIT licensed: you can run your own cop
 4. [Coin jars](#coin-jars)
 5. [Buy and burn](#buy-and-burn)
 6. [Share your jar](#share-your-jar)
-7. [Sending a beer](#sending-a-beer)
-8. [Host your own](#host-your-own)
-9. [For developers](#for-developers)
-10. [Security model](#security-model)
-11. [License and contributing](#license-and-contributing)
+7. [Search engines and AI tools](#search-engines-and-ai-tools)
+8. [Sending a beer](#sending-a-beer)
+9. [Analytics](#analytics)
+10. [Host your own](#host-your-own)
+11. [For developers](#for-developers)
+12. [Security model](#security-model)
+13. [License and contributing](#license-and-contributing)
 
 ## What it is
 
@@ -460,6 +462,27 @@ Greek and Cyrillic; a name in another script is shown as the link name. A logo t
 outside link must be a PNG, JPEG or WebP of at most 1 MB and 16 million pixels, or the card
 shows initials.
 
+### A card per beer
+
+A listed beer has its own page, `/<name>/beer/<chain>/<transaction>`, and its own card at
+`/og/beer/<chain>/<transaction>.png`: who bought it, the amount, the message and the network.
+The thank-you screen offers **Share your beer** once the beer is listed. A hidden message is not
+drawn, and a removed beer has no card. Services that already fetched a card may keep their copy.
+
+## Search engines and AI tools
+
+The server writes each page's title, preview tags, canonical address, structured data
+(schema.org JSON-LD) and content into the HTML, so a reader without JavaScript sees it.
+
+- A jar is indexed only if it has a verified badge (website, GitHub or X) or at least one listed
+  beer. Other jars, beer pages, My jars, preview, edit and share pages are `noindex,follow`.
+- `/robots.txt` allows all crawlers and closes `/api/`, except the jar reads under `/api/jars/`
+  that the page needs when a search engine runs it. API answers carry `X-Robots-Tag: noindex`.
+- `/sitemap.xml`, `/llms.txt` and `/llms-full.txt` are made from the database, at most 5 minutes
+  old.
+- The page text is in `packages/core/src/site.ts`, shared by the app and the server. A new page
+  to index is one entry in `STATIC_PAGES` (`apps/api/src/seo.ts`).
+
 ## Sending a beer
 
 On the jar page a supporter sees the project's name, links, Verified or Unverified status, the
@@ -529,6 +552,34 @@ Names and messages are **not signed**:
 
 The project can hide any name and message, or remove the beer from the list.
 
+## Analytics
+
+The site counts its own visits on its own server. No third party gets anything.
+
+The first visit shows a Yes / No bar. **Yes** keeps a random id in the browser, so a returning
+visitor can be counted. **No, or no answer,** keeps nothing for counting: the server makes a
+hash of IP address and user agent with a salt that changes every UTC day, and deletes the old
+salt. The IP address and user agent are never stored. `/privacy` tells visitors this, and the
+footer link "Analytics choice" changes the choice.
+The bar is not shown in the small window a website button opens: a choice made on the site is
+followed there, and without one the visit is counted as No.
+
+Counted: page views (transaction ids and query strings removed, `utm_*` kept), the referring
+domain, seconds on screen, phone / tablet / computer, browser name, country (only when
+`TRUST_PROXY=1` and the proxy sends `cf-ipcountry`), wallet connects, pay button presses, sent
+beers, new jars, share presses, and how often a link preview picture was fetched. Known bots are
+not counted. Events are deleted after 13 months; daily totals are kept.
+
+To read the numbers, set `ADMIN_STATS_TOKEN` to 32 or more random characters and ask:
+
+```bash
+curl -H "Authorization: Bearer $ADMIN_STATS_TOKEN" "https://beer.example.org/api/admin/stats?from=2026-12-01&to=2026-12-31"
+```
+
+Days are UTC, both ends included, at most 400. Without `from` and `to`: the last 30 days. Money
+is in US cents. Beer and jar numbers come from the beer and jar records, not from what browsers
+report.
+
 ## Host your own
 
 One Docker image serves the site, the API, `embed.js`, badges, link previews and an RPC proxy.
@@ -595,6 +646,7 @@ The server reads environment variables. It does not load a `.env` file by itself
 | `X_CLIENT_ID` | no | off | Turns on [Prove with X](#prove-with-x) |
 | `X_CLIENT_SECRET` | with `X_CLIENT_ID` | none | The server will not start with the ID and no secret |
 | `X_BEARER_TOKEN` | no | off | Turns on the [X badge for any jar](#x-badge-for-any-jar) (needs the two above) |
+| `ADMIN_STATS_TOKEN` | no | off | 32+ random characters. Opens [`GET /api/admin/stats`](#analytics) |
 | `WEB_DIST` | no (Docker sets it) | off | Folder of the built website. Set: the server serves the whole site |
 
 Website settings are fixed **when the image is built** (`--build-arg`). They end up in public
@@ -791,6 +843,8 @@ header from `WEB_ORIGINS`.
 | `POST /api/rpc/:chain` | RPC proxy (site only) | 300 calls / min, `RPC_PROXY_PER_MINUTE` in total |
 | `GET /badge/:slug.svg` | README badge | read |
 | `GET /og/:slug.png` | link preview picture (`default.png` is the generic one) | 240 / min |
+| `POST /api/events` | [analytics](#analytics) from the page (site only, 2 KB) | 120 / min and 5,000 / day, 500,000 / day in total |
+| `GET /api/admin/stats` | analytics numbers, `Authorization: Bearer <ADMIN_STATS_TOKEN>`, 404 without the setting | 60 / min |
 
 The three X routes answer 404 when X is not set up.
 
@@ -816,9 +870,9 @@ it. There is no admin route. Whoever runs the database can edit it directly.
 **What is stored:** jar details and receiving addresses; signed messages and signatures; beer
 records (transaction ID, sender address, amount, name, message); uploaded logos; verification
 results; owner registry answers; X approvals (account ID and username, also written to the
-server log). No passwords, emails, private keys or X tokens. The application keeps IP addresses
-in memory for rate limits and does not write them to the database. Your proxy or host may log
-them.
+server log); [analytics](#analytics) events and daily totals, without IP addresses or user agents.
+No passwords, emails, private keys or X tokens. The application keeps IP addresses in memory for
+rate limits and does not write them to the database. Your proxy or host may log them.
 
 **Rate limits and caps:** listed in the [API reference](#api-reference). At most 5,000 unconfirmed
 claims in total and 200 per jar. When full, new claims get a "try again" answer.

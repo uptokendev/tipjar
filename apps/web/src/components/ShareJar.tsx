@@ -3,6 +3,7 @@ import type { Jar } from "@tipjar/core";
 import { useQuery } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
+import { track } from "../analytics";
 import { badgeUrl, getTokenInfo } from "../api";
 import { Beer } from "./Beer";
 
@@ -30,7 +31,7 @@ function CodeBlock({ value }: { value: string }) {
   );
 }
 
-export function CopyRow({ value, multiline = false, rows = 3 }: { value: string; multiline?: boolean; rows?: number }) {
+export function CopyRow({ value, multiline = false, rows = 3, onCopy }: { value: string; multiline?: boolean; rows?: number; onCopy?: () => void }) {
   const { copied, copy } = useCopy(value);
   return (
     <div className={`copy-row${multiline ? " multiline" : ""}`}>
@@ -39,7 +40,14 @@ export function CopyRow({ value, multiline = false, rows = 3 }: { value: string;
       ) : (
         <input readOnly value={value} aria-label="Text to copy" onFocus={(e) => e.target.select()} />
       )}
-      <button type="button" className="button amber" onClick={copy}>
+      <button
+        type="button"
+        className="button amber"
+        onClick={() => {
+          copy();
+          onCopy?.();
+        }}
+      >
         {copied ? "Copied" : "Copy"}
       </button>
     </div>
@@ -57,7 +65,7 @@ function QrCode({ url, slug }: { url: string; slug: string }) {
   return (
     <div className="qr">
       <img src={src} width={220} height={220} alt={`QR code for ${url}`} />
-      <a className="button" href={src} download={`beer-${slug}.png`}>
+      <a className="button" href={src} download={`beer-${slug}.png`} onClick={() => track("share_click", { what: "jar" })}>
         Download PNG
       </a>
     </div>
@@ -177,9 +185,9 @@ export function ShareJar({ jar }: { jar: Jar }) {
     <div className="share">
       <section className="card share-card share-link">
         <h2>Your link</h2>
-        <CopyRow value={url} />
+        <CopyRow value={url} onCopy={() => track("share_click", { what: "jar" })} />
         <div className="chips">
-          <a className="button dark" href={post} target="_blank" rel="noreferrer">
+          <a className="button dark" href={post} target="_blank" rel="noreferrer" onClick={() => track("share_click", { what: "jar" })}>
             Post on X
           </a>
           <button type="button" className="button" aria-expanded={qr} onClick={() => setQr(!qr)}>

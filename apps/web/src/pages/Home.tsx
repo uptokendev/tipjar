@@ -1,11 +1,9 @@
-import { networkInfo, type ChainKey } from "@tipjar/core";
-import { useState } from "react";
+import { ADD_PROJECT, chainCoins, faq, FEE_NOTE, HOW_IT_WORKS, OPEN_SOURCE_NOTE, SITE_NAME, SITE_REPO_URL, siteLead } from "@tipjar/core";
+import { Fragment, useState } from "react";
 import { Beer } from "../components/Beer";
 import { useHostJar } from "../components/HostBeer";
 import { NETWORK } from "../config";
 import { PREVIEW_ENABLED } from "../jars";
-
-const CHAIN_ORDER: ChainKey[] = ["solana", "bnb", "robinhood", "ethereum", "base", "arbitrum"];
 
 export function Home() {
   const [evm, setEvm] = useState("");
@@ -25,10 +23,8 @@ export function Home() {
     <div className="home">
       <section className="hero">
         <div>
-          <h1>Buy me a beer</h1>
-          <p className="lead">
-            Buy a project a beer from $1 on {CHAIN_ORDER.map((k) => networkInfo(k, NETWORK).name).join(", ")}. It goes straight to the project's wallet.
-          </p>
+          <h1>{SITE_NAME}</h1>
+          <p className="lead">{siteLead(NETWORK)}</p>
           <a className="button primary big" href="/new">
             Make your own jar
           </a>
@@ -41,19 +37,43 @@ export function Home() {
       <div className="home-cards">
         <div className="card">
           <h2>How it works</h2>
-          <p>
-            A beer is one transfer from your wallet to the project's wallet, in USDC, USDT or the chain's own coin. No sign-up, no fee, and this site
-            never holds the money.
-          </p>
+          <p>{HOW_IT_WORKS}</p>
         </div>
         <div className="card">
           <h2>Add your project</h2>
           <p>
-            Pick a name, add the wallets that receive beers, and sign once with each wallet to prove it is yours. Signing is free. You get a link like{" "}
-            <code>{window.location.host}/your-project</code>.
+            {ADD_PROJECT} <code>{window.location.host}/your-project</code>.
+          </p>
+        </div>
+        <div className="card">
+          <h2>Chains and coins</h2>
+          <ul>
+            {chainCoins(NETWORK).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+        <div className="card">
+          <h2>No fee, open source</h2>
+          <p>{FEE_NOTE}</p>
+          <p>
+            {OPEN_SOURCE_NOTE}{" "}
+            <a href={SITE_REPO_URL} target="_blank" rel="noreferrer">
+              View the code
+            </a>
           </p>
         </div>
       </div>
+
+      <section className="card faq">
+        <h2>Questions and answers</h2>
+        {faq(NETWORK).map((f) => (
+          <Fragment key={f.q}>
+            <h3>{f.q}</h3>
+            <p>{f.a}</p>
+          </Fragment>
+        ))}
+      </section>
 
       {PREVIEW_ENABLED && (
         <div className="card">

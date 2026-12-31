@@ -395,6 +395,12 @@ describe("reading a burn back from chain", () => {
   it("Solana: counts the route's in-amount and the tipper's burn of the jar's mint", async () => {
     expect(await checkSolanaBurn({ connection: parsedTx(), signature: "x", mint: mint.toBase58(), slug: "acme", inputs })).toMatchObject({ status: "confirmed", amount: 10_000_000n, burned: 31_411n, from: payer.toBase58() });
   });
+  it("Solana: counts a burn with the Lighthouse checks Phantom adds", async () => {
+    // The real Lighthouse program id, as in the DerpyAF burn of 2026-12-31 that was refused while
+    // this constant held a wrong id. Written out here so the constant cannot drift again.
+    const lighthouse = { programId: new PublicKey("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95"), accounts: [payer], data: "Bh57PKcy4G" };
+    expect(await checkSolanaBurn({ connection: parsedTx({ extra: [lighthouse, lighthouse] }), signature: "x", mint: mint.toBase58(), slug: "acme", inputs })).toMatchObject({ status: "confirmed" });
+  });
   it("Solana: only the jar named in the Memo can record it", async () => {
     for (const memo of [null, "tipjar:other"]) {
       expect(await checkSolanaBurn({ connection: parsedTx({ memo }), signature: "x", mint: mint.toBase58(), slug: "acme", inputs })).toMatchObject({ status: "rejected", reason: "This Buy & burn was made for another jar" });

@@ -20,6 +20,11 @@ export const STATIC_PAGES: { path: string; title: string; description: string }[
     title: "Make your own jar | Buy me a beer",
     description: "Make a tip jar for your project: a name, the wallets that receive beers and one free signature per wallet. No account and no fee.",
   },
+  {
+    path: "/privacy",
+    title: "Privacy | Buy me a beer",
+    description: "What Buy me a beer counts about visits, with and without your yes, how long it is kept, and how to change your choice.",
+  },
 ];
 
 export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");

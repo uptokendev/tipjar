@@ -82,6 +82,9 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
+/** For code outside React (analytics): called after every change. */
+export const watchWallets = (fn: (wallets: WalletState) => void) => subscribe(() => fn(state));
+
 export const useWallets = () => useSyncExternalStore(subscribe, () => state);
 
 /** Fetches and starts the wallet code, once. */

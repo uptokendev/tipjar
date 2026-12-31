@@ -6,6 +6,7 @@ import { beerLine, networkInfo, type ChainKey, type Jar } from "@tipjar/core";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { getTipStatus } from "../api";
+import { track } from "../analytics";
 import { NETWORK } from "../config";
 
 export const beerPath = (slug: string, chain: ChainKey, tx: string) => `/${slug}/beer/${chain}/${encodeURIComponent(tx)}`;
@@ -32,13 +33,14 @@ export function BeerReceipt({ jar, chain, tx }: { jar: Jar; chain: ChainKey; tx:
         </a>
       </p>
       <div className="chips">
-        <a className="button dark" href={post} target="_blank" rel="noreferrer">
+        <a className="button dark" href={post} target="_blank" rel="noreferrer" onClick={() => track("share_click", { what: "beer" })}>
           Share on X
         </a>
         <button
           type="button"
           className="button"
           onClick={() => {
+            track("share_click", { what: "beer" });
             void navigator.clipboard?.writeText(url).then(() => {
               setCopied(true);
               setTimeout(() => setCopied(false), 1500);

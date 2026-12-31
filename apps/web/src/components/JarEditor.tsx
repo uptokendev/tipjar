@@ -27,6 +27,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { missingSignatures, type WalletRef } from "../approval";
+import { track } from "../analytics";
 import { checkSlug, createChallenge, createJar, getTokenInfo, LOGO_MAX_BYTES, updateJar, uploadLogo, type Proof, type PublicJar } from "../api";
 import { NETWORK } from "../config";
 import { friendlyError } from "../send/errors";
@@ -234,6 +235,7 @@ export function JarEditor(props: Props) {
     try {
       if (props.mode === "create") {
         const made = await createJar(jar, send);
+        track("jar_created");
         // The page stays as it is; a reload now opens the jar's settings, not an empty form.
         window.history.replaceState(null, "", `/${made.slug}/edit${window.location.search}`);
         setCreated(made);

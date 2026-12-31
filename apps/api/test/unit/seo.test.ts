@@ -188,7 +188,7 @@ describe("robots, sitemap, llms.txt", () => {
     const xml = await sitemap.text();
     expect(xml).toContain(`<loc>${ORIGIN_URL}/</loc>`);
     expect(xml).toContain(`<loc>${ORIGIN_URL}/new</loc>`);
-    expect(xml).not.toContain("/privacy");
+    expect(xml).toContain(`<loc>${ORIGIN_URL}/privacy</loc>`);
 
     const llms = await get("/llms.txt");
     expect(llms.startsWith("# Buy me a beer\n\n> ")).toBe(true);

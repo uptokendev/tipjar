@@ -22,6 +22,7 @@ import {
 } from "@tipjar/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { track } from "../analytics";
 import { claimTip, getTipStatus, type TipStatus } from "../api";
 import { NETWORK } from "../config";
 import { usePrices } from "../hooks/usePrices";
@@ -156,11 +157,13 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
     setPhase({ kind: "busy", status: "checking" });
     setRecord(null);
     claimed.current = null;
+    track("beer_started", { chain, asset: asset.symbol });
     try {
       const onStatus = (status: SendStatus) => setPhase({ kind: "busy", status });
       // Record the tip the moment the wallet hands back its id: a claim made before the
       // transaction is mined is the one that keeps the name and message.
       const onSent = (tx: string) => {
+        track("beer_sent", { chain, asset: asset.symbol, usdCents: Number(cents), slug: jar.slug });
         if (!recordable) return;
         claimed.current = { chain, tx, name: nameCheck.text, message: messageCheck.text };
         setRecord({ status: "unknown" });
@@ -207,11 +210,11 @@ export function TipForm({ jar, chains }: { jar: Jar; chains: ChainKey[] }) {
         {/* Its own page and card exist once the beer is listed. Until then, share the jar. */}
         {recordable &&
           (record?.status === "confirmed" ? (
-            <a className="button secondary" href={beerPath(jar.slug, phase.chain, claimed.current?.tx ?? phase.tx)}>
+            <a className="button secondary" href={beerPath(jar.slug, phase.chain, claimed.current?.tx ?? phase.tx)} onClick={() => track("share_click", { what: "beer" })}>
               Share your beer
             </a>
           ) : (
-            <a className="button secondary" href={share} target="_blank" rel="noreferrer">
+            <a className="button secondary" href={share} target="_blank" rel="noreferrer" onClick={() => track("share_click", { what: "beer" })}>
               Share on X
             </a>
           ))}

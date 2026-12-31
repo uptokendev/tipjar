@@ -2,6 +2,7 @@ import "./polyfills";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { startAnalytics } from "./analytics";
 import { App, route } from "./App";
 import { queryClient } from "./queryClient";
 import { getJar, getTips, type TipPage } from "./api";
@@ -20,6 +21,7 @@ import { loadWallets } from "./wallet/store";
 // wallet connected: it is restored on every page, without asking the wallet to show anything.
 if (anyRemembered()) loadWallets();
 
+startAnalytics();
 const root = document.getElementById("root")!;
 const render = () =>
   createRoot(root).render(
